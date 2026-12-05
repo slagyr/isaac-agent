@@ -19,6 +19,12 @@
                                              :updated-at "2026-05-08T10:00:01"})
                           [:id :name :created-at :chat-type :updated-at])))
 
+  (it "keeps a mutable optional title without changing the session identity"
+    (let [entry (sut/conform-read {:id "joe" :key "joe" :name "joe" :title "Beacon maintenance"})]
+      (should= "Beacon maintenance" (:title entry))
+      (should= "joe" (:id entry))
+      (should (:mutable? (get-in sut/Session [:schema :title])))))
+
   (it "drops unknown keys on read"
     (should-not (contains? (sut/conform-read {:id "alpha" :name "Alpha" :mystery true}) :mystery)))
 

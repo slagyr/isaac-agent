@@ -104,6 +104,20 @@
       (should= "alice" (:crew row))
       (should= ["project/x"] (:tags row))))
 
+  (it "shows, changes and clears the title while retaining the session id"
+    (helper/create-session! "/test/sessions" "joe" {:crew "main"})
+    (should= 0 (sut/run-fn {:home "/test" :_raw-args ["set" "joe.title" "Beacon maintenance"]}))
+    (let [json-output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["show" "joe" "--json"]})))
+          text-output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["show" "joe"]})))
+          list-output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list"]})))]
+      (should= "Beacon maintenance" (:title (json/parse-string json-output true)))
+      (should-contain "Beacon maintenance" text-output)
+      (should (re-find #"CONTEXT\s+TITLE" list-output))
+      (should (re-find #"joe.*Beacon maintenance" list-output)))
+    (should= 0 (sut/run-fn {:home "/test" :_raw-args ["unset" "joe.title"]}))
+    (should= "joe" (:id (helper/get-session "/test/sessions" "joe")))
+    (should-not (:title (helper/get-session "/test/sessions" "joe"))))
+
   (it "filters sessions by tag"
     (helper/create-session! "/test/sessions" "joe" {:crew "main" :tags #{:project/chess}})
     (helper/create-session! "/test/sessions" "sue" {:crew "main" :tags #{:project/poker}})

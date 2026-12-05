@@ -196,6 +196,7 @@
      :pct    pct
      :crew   (:crew entry)
      :context (clojure.core/name context)
+     :title (:title entry)
      :tags   (text-tags (store/tags-of entry))
      :blocked (if-let [reason (get-in entry [:block :reason])]
                 (if (keyword? reason) (name reason) (str reason))
@@ -259,7 +260,8 @@
                         :else                            default-session-columns)
         columns       (cond-> columns
                         (some :block sessions)
-                        (conj {:key :blocked :header "BLOCKED" :align :left}))]
+                        (conj {:key :blocked :header "BLOCKED" :align :left}))
+        columns       (conj columns {:key :title :header "TITLE" :align :left})]
     (println (table/render {:columns columns
                             :rows    rows
                             :zebra?  true
@@ -318,6 +320,8 @@
                           (tool-registry/tool-definitions allowed (:module-index config)))
                 status  (bridge/status-data session-id (assoc ctx :allowed-tools allowed))]
             (println (bridge/format-status status))
+            (when-let [title (:title session)]
+              (println "Title       " title))
             (when-let [{:keys [reason at]} (:block session)]
               (println "Blocked    " (if (keyword? reason) (name reason) reason) "at" at))
             0))))))

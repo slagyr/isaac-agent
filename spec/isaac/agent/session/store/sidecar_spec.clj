@@ -20,6 +20,18 @@
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/session.edn")))
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/current.ednl")))))))
 
+  (it "persists a title on open and update across store reloads"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [fs-store (sut/create-store test-dir)]
+          (should= "Beacon maintenance"
+                   (:title (store/open-session! fs-store "joe" {:crew "main" :title "Beacon maintenance"})))
+          (should= "Beacon maintenance" (:title (store/get-session (sut/create-store test-dir) "joe")))
+          (store/update-session! fs-store "joe" {:title "Harbor repair"})
+          (let [reloaded (store/get-session (sut/create-store test-dir) "joe")]
+            (should= "Harbor repair" (:title reloaded))
+            (should= "joe" (:name reloaded)))))))
+
   (it "updates a leftover flat session without creating a nested twin"
     (let [mem      (fs/mem-fs)
           flat-dir (str test-dir "/sessions/engine-room")]

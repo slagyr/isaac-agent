@@ -79,6 +79,13 @@
           (sut/create-session! "/sdir" "my-session" {:crew "main"}))
         (should= [[:store "/sdir"] "my-session" {:crew "main"}] @called)))
 
+    (it "create-session! passes a title to the store"
+      (let [called (atom nil)]
+        (with-redefs [store/create (fn [_] :store)
+                      store/open-session! (fn [& args] (reset! called (vec args)) {:id "s1"})]
+          (sut/create-session! "/sdir" "s1" {:title "Beacon maintenance"}))
+        (should= [:store "s1" {:title "Beacon maintenance"}] @called)))
+
     (it "get-session delegates to session store"
       (let [called (atom nil)]
         (with-redefs [sidecar-store/create-store (fn [root] [:store root])

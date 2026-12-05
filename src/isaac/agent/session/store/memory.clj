@@ -148,6 +148,7 @@
               entry        {:id                id
                             :key               id
                             :name              (or name id)
+                            :title             (:title opts)
                             :nonce             (or (:nonce opts) (c/new-nonce))
                             :created-at        now
                             :updated-at        now

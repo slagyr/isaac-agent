@@ -60,6 +60,7 @@
    :schema {:id                  (immutable {:type :string :required? true :validate schema/present? :message "must be present"})
             :key                 (immutable {:type :string})
             :name                (mutable {:type :string :required? true :validate schema/present? :message "must be present"})
+            :title               (mutable {:type :string})
             :sessionId           (immutable {:type :string})
             :nonce               (mutable {:type :string})
             :origin              (immutable {:type :map :schema (:schema Origin)})

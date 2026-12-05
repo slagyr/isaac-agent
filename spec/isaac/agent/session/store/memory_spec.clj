@@ -45,6 +45,13 @@
         (should= 0 (:compaction-count entry))
         (should= 1 (count (store/get-transcript s "friday-debug")))))
 
+    (it "opens with a title and can change it without changing the key"
+      (let [s (sut/create-store)]
+        (should= "Beacon maintenance" (:title (store/open-session! s "joe" {:title "Beacon maintenance"})))
+        (store/update-session! s "joe" {:title "Harbor repair"})
+        (should= "Harbor repair" (:title (store/get-session s "joe")))
+        (should= "joe" (:name (store/get-session s "joe")))))
+
     (it "reuses an existing session"
       (let [s     (sut/create-store)
             first (store/open-session! s "friday-debug" {:crew "main"})

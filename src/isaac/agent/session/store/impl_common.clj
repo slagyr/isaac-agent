@@ -921,6 +921,7 @@
                             (cond-> {:id                id
                                      :key               id
                                      :name              name
+                                     :title             (:title opts)
                                      :nonce             (or (:nonce opts) (new-nonce))
                                      :sessionId         transcript-id
                                      :origin            (:origin opts)

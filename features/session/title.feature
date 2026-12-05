@@ -7,7 +7,6 @@ Feature: Session titles
   Background:
     Given an Isaac root at "target/test-state"
 
-  @wip
   Scenario: an operator titles a session and the title shows with it
     Given default Grover setup
     And the following sessions exist:
@@ -22,7 +21,6 @@ Feature: Session titles
       | title | "Beacon maintenance" |
     And the exit code is 0
 
-  @wip
   Scenario: sessions list shows each session's title
     Given default Grover setup
     And the following sessions exist:
