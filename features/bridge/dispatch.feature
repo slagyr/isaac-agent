@@ -117,3 +117,25 @@ Feature: A dispatcher picks the model for each turn
     And the log has entries matching:
       | level | event              | session | reason   |
       | :warn | :dispatch/fallback | harbor  | :timeout |
+
+  @wip
+  Scenario: the turn's result names the model that handled it and why
+    Given the following model responses are queued:
+      | type | content                                                        | model        |
+      | text | {"target": {"model": "scholar"}, "reason": "deep coding work"} | quick-wire   |
+      | text | Refactored the scheduler.                                      | scholar-wire |
+    When the user sends "Refactor the beacon scheduler" on session "harbor" via memory comm
+    Then the memory comm has events matching:
+      | event    | result.model | result.dispatch.model | result.dispatch.reason |
+      | turn-end | scholar      | scholar               | deep coding work       |
+
+  @wip
+  Scenario: a turn the dispatcher didn't route still names its model
+    Given the following model responses are queued:
+      | type | content              | model       |
+      | text | the scholar, I think | quick-wire  |
+      | text | Steady.              | sprint-wire |
+    When the user sends "Is the beacon lit?" on session "harbor" via memory comm
+    Then the memory comm has events matching:
+      | event    | result.model | result.dispatch.fallback |
+      | turn-end | sprint       | :unreadable              |
