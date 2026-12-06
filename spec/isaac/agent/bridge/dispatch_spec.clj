@@ -1,0 +1,63 @@
+(ns isaac.agent.bridge.dispatch-spec
+  (:require
+    [isaac.agent.bridge.dispatch :as sut]
+    [speclj.core :refer [describe it should=]]))
+
+(describe "dispatcher answers"
+  (it "reads a fenced JSON choice"
+    (should= {:model "scholar" :reason "deep"}
+             (sut/parse-answer "```json\n{\"target\":{\"model\":\"scholar\"},\"reason\":\"deep\"}\n```")))
+  (it "reads the first object surrounded by prose"
+    (should= {:model "sprint" :reason nil}
+             (sut/parse-answer "Sure: {\"target\": {\"model\": \"sprint\"}}. Thanks")))
+  (it "takes the first JSON object after non-JSON braces"
+    (should= {:model "scholar" :reason nil}
+             (sut/parse-answer "{thinking} {\"target\":{\"model\":\"scholar\"}}")))
+  (it "ignores answers without a target"
+    (should= nil (sut/parse-answer "{\"reason\":\"deep\"}")))
+  (it "ignores non-JSON answers"
+    (should= nil (sut/parse-answer "the scholar, I think"))))
+
+(def route-config
+  {:crew {"cordelia" {:model "sprint" :dispatch {:dispatcher "quick" :candidates ["sprint" "scholar"]}}}
+   :models {"sprint" {:model "sprint-wire"} "scholar" {:model "scholar-wire"}}})
+
+(defn- route-with [request]
+  (sut/route (merge {:config route-config :crew "cordelia" :input "Status?" :session-key "harbor"} request)))
+
+(describe "dispatch selection"
+  (it "leaves a crew without dispatch on its existing model without calling a provider"
+    (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+      (should= nil (:model-ref (route-with {:config (dissoc route-config :crew)})))))
+  (it "skips a pinned model without calling a provider"
+    (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+      (should= "scholar" (:model-ref (route-with {:model-ref "scholar"})))))
+  (it "skips a --with-model override without calling a provider"
+    (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+      (should= "scholar" (:model-override (route-with {:model-override "scholar"})))))
+  (it "skips a charge model pin without calling a provider"
+    (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+      (should= "scholar-wire" (:model (route-with {:model "scholar-wire"})))))
+  (it "skips a session model without calling a provider"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] {:model "scholar"})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+      (should= nil (:model-ref (route-with {})))))
+  (it "falls back when the provider returns an error"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] {:error :unavailable})]
+      (should= nil (:model-ref (route-with {})))))
+  (it "falls back when the dispatcher never finishes"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] (Thread/sleep 1000))]
+      (should= nil (:model-ref (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :timeout-ms] 1)})))))
+  (it "rejects an ineligible model"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"grand\"}}"})]
+      (should= nil (:model-ref (route-with {}))))))

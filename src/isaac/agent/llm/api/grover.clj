@@ -16,6 +16,7 @@
 (defonce ^:private queue (atom []))
 (defonce ^:private next-responses-stream* (atom nil))
 (defonce ^:private delay-enabled* (atom false))
+(defonce ^:private next-reply-ms* (atom nil))
 (defonce ^:private delay-started* (atom nil))
 (defonce ^:private delay-release* (atom nil))
 (defonce ^:private delay-complete* (atom nil))
@@ -40,6 +41,7 @@
   (reset! queue [])
   (reset! next-responses-stream* nil)
   (reset! delay-enabled* false)
+  (reset! next-reply-ms* nil)
   (reset! delay-started* nil)
   (reset! delay-release* nil)
   (reset! delay-complete* nil)
@@ -62,6 +64,9 @@
 
 (defn disable-delay! []
   (reset! delay-enabled* false))
+
+(defn hold-next-reply-ms! [ms]
+  (reset! next-reply-ms* (if (string? ms) (parse-long ms) ms)))
 
 (defn set-delay-ms! [delay-ms]
   (reset! delay-enabled* (pos? delay-ms)))
@@ -612,6 +617,8 @@
   [request provider-name cfg]
   (record-request! request)
   (let [session-key  (:session-key cfg)
+        hold-ms      (let [[old _] (swap-vals! next-reply-ms* (constantly nil))] old)
+        _            (when hold-ms (Thread/sleep (long hold-ms)))
         delayed?     @delay-enabled*
         delay-error  (when delayed? (maybe-delay! session-key))
         window-error (when-not (compaction-request? request)

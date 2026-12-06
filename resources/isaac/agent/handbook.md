@@ -76,6 +76,36 @@ or `isaac config set`/`unset` like any other.
   the session's working directory; it grants no filesystem access by
   itself. See Tools and directories.
 
+## Dispatch
+
+Opt a crew into per-turn model routing with `crew.<id>.dispatch`:
+
+```edn
+{:dispatcher "quick" :candidates ["sprint" "scholar"] :timeout-ms 3000}
+```
+
+All three model ids must exist in `models` (the dispatcher need not be a
+candidate). Each model can have a one-line `:description` and keyword-set
+`:tags`, such as `#{:quick :coding}`. The dispatcher sees the current prompt,
+one line per candidate (id, description, tags), and the previous turn's model.
+It answers in plain JSON text:
+`{"target":{"model":"scholar"},"reason":"deep coding work"}`. Fenced JSON
+and surrounding prose are accepted; only a candidate id can be chosen. The
+one-shot dispatcher call uses the model's normal provider without tools, never
+streams to the comm, and neither its prompt nor its answer enters the session
+transcript. The actual answer is recorded under the selected model.
+
+An unreadable answer (`:unreadable`), non-candidate choice (`:ineligible`),
+provider failure (`:error`), or timeout (`:timeout`) falls back to the crew's
+normal model. Timeout defaults to 3000 ms and abandons the outstanding call.
+An explicit session `/model` choice skips dispatch (`:session-model`); a
+charge's model pin, `--with-model`, or cron `:with-model` also skips it
+(`:explicit-model`). Crews without `:dispatch` make no dispatcher call.
+Watch `:dispatch/routed` (info: session, model, reason, elapsed-ms),
+`:dispatch/skipped` (info: session, reason), and `:dispatch/fallback`
+(warn: session, reason; includes model for ineligible answers and error for
+provider failures).
+
 ## Prompt headers: troubleshooting
 
 - **A prompt is missing from `prompt__list`, or its header is reported as broken.**

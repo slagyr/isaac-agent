@@ -79,6 +79,14 @@
                  errors)))
     )
 
+  (it "rejects an unknown dispatcher and an unknown candidate"
+    (let [cfg {:crew {"cordelia" {:dispatch {:dispatcher "ghost"
+                                              :candidates ["sprint" "missing"]}}}
+               :models {"sprint" {:model "sprint-wire" :provider "grover"}}}
+          {:keys [errors]} (sut/check-crew-model-aliases {:config cfg})]
+      (should= #{"crew.cordelia.dispatch.dispatcher" "crew.cordelia.dispatch.candidates[1]"}
+               (set (map :key errors)))))
+
   (context "check-crew-model-aliases"
 
     (it "accepts a crew model that matches an existing model's provider string"

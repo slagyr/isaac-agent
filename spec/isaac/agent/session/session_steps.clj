@@ -843,6 +843,9 @@
     (grover/enqueue! (into (vec pending) responses))
     (g/dissoc! :pending-grover-responses)))
 
+(defn grover-holds-next-reply [ms]
+  (grover/hold-next-reply-ms! ms))
+
 (defn next-responses-stream [table]
   (grover/set-next-responses-stream!
     (mapv (fn [row]
@@ -2253,6 +2256,8 @@
    connection-failure handling.")
 
 (defgiven "the next Responses stream is:" isaac.agent.session.session-steps/next-responses-stream)
+
+(defgiven "grover holds its next reply for {int} ms" isaac.agent.session.session-steps/grover-holds-next-reply)
 
 (defgiven "the following model responses are queued:" isaac.agent.session.session-steps/responses-queued
   "Clears and re-populates the grover response queue. Each table row is

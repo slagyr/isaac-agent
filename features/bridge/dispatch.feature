@@ -39,7 +39,6 @@ Feature: A dispatcher picks the model for each turn
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: the dispatcher routes a turn to the candidate it picks
     Given the following model responses are queued:
       | type | content                                                        | model        |
@@ -62,7 +61,6 @@ Feature: A dispatcher picks the model for each turn
       | level | event            | session | model   | reason           |
       | :info | :dispatch/routed | harbor  | scholar | deep coding work |
 
-  @wip
   Scenario: an answer the dispatcher can't read falls back to the crew's model
     Given the following model responses are queued:
       | type | content              | model       |
@@ -79,7 +77,6 @@ Feature: A dispatcher picks the model for each turn
       | level | event              | session | reason      |
       | :warn | :dispatch/fallback | harbor  | :unreadable |
 
-  @wip
   Scenario: a model outside the candidates falls back to the crew's model
     Given the following model responses are queued:
       | type | content                        | model       |
@@ -93,7 +90,6 @@ Feature: A dispatcher picks the model for each turn
       | level | event              | session | model | reason      |
       | :warn | :dispatch/fallback | harbor  | grand | :ineligible |
 
-  @wip
   Scenario: a model chosen with /model skips the dispatcher
     Given the following model responses are queued:
       | type | content | model        |
@@ -108,7 +104,6 @@ Feature: A dispatcher picks the model for each turn
       | level | event             | session | reason         |
       | :info | :dispatch/skipped | harbor  | :session-model |
 
-  @wip
   Scenario: a dispatcher that takes too long falls back to the crew's model
     Given the following model responses are queued:
       | type | content                          | model       |

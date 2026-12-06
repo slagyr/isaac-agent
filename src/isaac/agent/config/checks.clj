@@ -159,6 +159,21 @@
               (model-ref-error path-prefix entity-id model-id))))
         entities))
 
+(defn- dispatch-model-errors [config known]
+  (mapcat (fn [[crew-id {:keys [dispatch]}]]
+            (let [prefix (str "crew." (->id crew-id) ".dispatch")
+                  valid? #(contains? known (->id %))]
+              (concat (when (and (:dispatcher dispatch) (not (valid? (:dispatcher dispatch))))
+                        [{:key (str prefix ".dispatcher") :value "references undefined model"
+                          :bad-value (->id (:dispatcher dispatch))}])
+                      (keep-indexed (fn [idx model-id]
+                                      (when-not (valid? model-id)
+                                        {:key (str prefix ".candidates[" idx "]")
+                                         :value "references undefined model"
+                                         :bad-value (->id model-id)}))
+                                    (:candidates dispatch)))))
+          (:crew config)))
+
 (defn check-crew-model-aliases
   "Accept a crew (or defaults) model that matches either a registered model id
    or another model's :model provider string. Reject true ghosts."
@@ -166,6 +181,7 @@
   (let [known (set (known-model-ids+aliases config))]
     {:errors   (vec (concat
                       (undefined-model-errors "crew" (:crew config) known)
+                      (dispatch-model-errors config known)
                       (when-let [defaults-model (defaults/model-id config)]
                         (when-not (contains? known (->id defaults-model))
                           [{:key       "defaults.crew.model"

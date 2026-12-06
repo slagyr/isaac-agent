@@ -477,7 +477,12 @@
     {:name :crew,
      :type :map,
      :schema
-     {:max-timers {:type :int
+     {:dispatch {:type :map
+                 :description "Optional dispatcher model and eligible candidates for per-turn routing"
+                 :schema {:dispatcher {:type :id}
+                          :candidates {:type :seq :spec {:type :id}}
+                          :timeout-ms {:type :int :validations [:positive?]}}}
+      :max-timers {:type :int
                    :description "Maximum pending timers per session (default 10)"
                    :validations [:positive?]}
       :max-subagents {:type :int
@@ -751,7 +756,10 @@
     {:name :model,
      :type :map,
      :schema
-     {:effort
+     {:description {:type :string :description "One-line model summary for dispatch"}
+      :tags {:type :ignore :set-type? true :validations [:keyword-set?]
+             :description "Model routing capabilities"}
+      :effort
       {:type :int,
        :description "Effort level override for this model (0-10)"},
       :thinking-budget-max

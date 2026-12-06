@@ -9,6 +9,7 @@
     [clojure.string :as str]
     [isaac.agent.bridge.cancellation :as bridge-cancel]
     [isaac.agent.bridge.status :as status]
+    [isaac.agent.bridge.dispatch :as model-dispatch]
     [isaac.agent.bridge.suspend :as suspend]
     [isaac.agent.comm.render :as render]
     [isaac.agent.charge :as charge]
@@ -432,8 +433,8 @@
     (if (charge/charge? input)
       (dispatch-recorded! (ensure-session! input))
       (let [request (ensure-session! (merge (nexus/necho) input))]
-        (dispatch-recorded! (charge/build (assoc request :session-observers
-                                                   (selected-session-observers request)))))))
+        (dispatch-recorded! (charge/build (model-dispatch/route (assoc request :session-observers
+                                                   (selected-session-observers request))))))))
   ([_root request]
     ;; Two-arg form is a back-compat shim — root now lives on the
     ;; config snapshot, which downstream readers consult directly.

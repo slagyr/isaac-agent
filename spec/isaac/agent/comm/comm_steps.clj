@@ -104,31 +104,9 @@
 
     (f)))
 
-(defn- channel-send-opts [key-str channel]
-  (let [cfg        (with-feature-fs #(:config (loader/load-config-result {:root (root) :fs (or (g/get :mem-fs) (nexus/get :fs) (fs/real-fs))})))
-        agents     (or (:crew cfg) {})
-        models     (:models cfg)
-        agent-id   (or (:crew (with-feature-fs #(get-session key-str)))
-                       (:agent (with-feature-fs #(get-session key-str)))
-                       (get-in cfg [:defaults :frequencies :crew])
-                       "main")
-        agent-cfg  (get agents agent-id)
-        model-id   (:model agent-cfg)
-        model-cfg  (or (get models model-id)
-                       (when-let [provider-id (:provider agent-cfg)]
-                         {:model model-id :provider provider-id}))
-        provider   (:provider model-cfg)
-        prov-cfg   (merge (or (resolve/resolve-provider cfg provider) {})
-                          (or (get (g/get :provider-configs) provider) {})
-                          {:module-index (:module-index cfg)})]
-    {:origin         {:kind :memory}
-     :model          (:model model-cfg)
-     :crew-members   agents
-     :models         models
-     :soul           (:soul agent-cfg)
-     :provider       (when provider (llm-provider/make-provider provider prov-cfg))
-     :context-window (:context-window model-cfg)
-     :comm           channel}))
+(defn- channel-send-opts [_key-str channel]
+  {:origin {:kind :memory}
+   :comm channel})
 
 (defn- record-memory-turn! [events captured* result output]
   (let [outbound-requests (or (seq @captured*)
@@ -167,9 +145,12 @@
                            captured*
                            (fn []
                              (try
-                               (config/dangerously-install-config! cfg "spec")
-                               (reset! result (bridge/dispatch! root*
-                                                                (assoc opts :input content :session-key key-str)))
+                               (let [cfg (update cfg :providers
+                                                 (fn [providers]
+                                                   (merge-with merge providers (or (g/get :provider-configs) {}))))]
+                                 (config/dangerously-install-config! cfg "spec")
+                                 (reset! result (bridge/dispatch! root*
+                                                                  (assoc opts :input content :session-key key-str :config cfg))))
                                (catch Exception e
                                  (reset! result {:error :exception :message (.getMessage e)}))))))))))]
     [@result output]))
