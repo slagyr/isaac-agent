@@ -1,5 +1,5 @@
 {:id :isaac.agent,
- :version "0.1.98",
+ :version "0.1.99",
  :builtin? true,
  :factory isaac.agent.module/create-module,
  :handbook "isaac/agent/handbook.md",
