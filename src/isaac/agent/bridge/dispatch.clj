@@ -4,11 +4,12 @@
     [cheshire.core :as json]
     [clojure.string :as str]
     [isaac.agent.config.resolve :as resolve]
-    [isaac.foundation.config.loader :as loader]
+    [isaac.agent.drive.request :as turn-request]
     [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.session.store.spi :as store]
+    [isaac.foundation.config.loader :as loader]
     [isaac.foundation.logger :as log]
-    [isaac.foundation.nexus :as nexus]
-    [isaac.agent.session.store.spi :as store]))
+    [isaac.foundation.nexus :as nexus]))
 
 (defn parse-answer [text]
   (when (string? text)
@@ -57,7 +58,10 @@
 (defn- select-model [request dispatch candidates]
   (let [ctx (resolve/resolve-crew-context (:config request) (:crew request)
                                            {:model-override (id (:dispatcher dispatch))})
-        provider (:provider ctx)
+        provider (turn-request/augment-provider (or (nexus/get :root) (get-in request [:config :root]))
+                                                (:provider ctx) (:session-key request) (:context-window ctx)
+                                                (select-keys (or (:model-cfg ctx) {})
+                                                             [:thinking-budget-max :think-mode :stateful :vision]))
         ack? (:ack dispatch)
         result (api/chat provider (api/build-prompt provider
                               {:model (:model ctx) :soul (if ack? (str (when (seq candidates) SYSTEM) " Answer in JSON with \"ack\": one short line in the crew voice acknowledging the request. If no candidates, answer with only ack.") SYSTEM)

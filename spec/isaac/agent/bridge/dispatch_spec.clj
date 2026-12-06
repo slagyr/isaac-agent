@@ -1,8 +1,15 @@
 (ns isaac.agent.bridge.dispatch-spec
   (:require
     [isaac.agent.bridge.dispatch :as sut]
+    [isaac.agent.llm.api.responses :as responses]
+    [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.llm.auth.store :as auth-store]
+    [isaac.agent.llm.http :as llm-http]
+    [isaac.agent.llm.provider :as llm-provider]
+    [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
-    [speclj.core :refer [describe it should= should]]))
+    [isaac.foundation.nexus :as nexus]
+    [speclj.core :refer [describe it redefs-around should= should]]))
 
 (describe "dispatcher answers"
   (it "reads a fenced JSON choice"
@@ -30,6 +37,7 @@
   (sut/route (merge {:config route-config :crew "cordelia" :input "Status?" :session-key "harbor"} request)))
 
 (describe "dispatch selection"
+  (redefs-around [llm-provider/make-provider (fn [name cfg] (responses/make name cfg))])
   (it "leaves a crew without dispatch on its existing model without calling a provider"
     (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
       (should= nil (:model-ref (route-with {:config (dissoc route-config :crew)})))))
@@ -49,19 +57,19 @@
       (should= nil (:model-ref (route-with {})))))
   (it "falls back when the provider returns an error"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
-                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:error :unavailable})]
       (should= nil (:model-ref (route-with {})))))
   (it "falls back when the dispatcher never finishes"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
-                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] (Thread/sleep 1000))]
       (should= nil (:model-ref (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :timeout-ms] 1)})))))
   (it "keeps the crew model when only acknowledgement is enabled"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
-                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"ack\":\"Aye, checking.\"}"})]
       (let [result (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch]
@@ -70,16 +78,71 @@
         (should= "Aye, checking." (:dispatch-ack result)))))
   (it "does not schedule an acknowledgement when the answer omits it"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
-                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"sprint\"}}"})]
       (should= nil (:dispatch-ack (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :ack] true)})))))
   (it "rejects an ineligible model"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
-                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"grand\"}}"})]
       (should= nil (:model-ref (route-with {}))))))
+
+(describe "dispatcher runtime context"
+  (redefs-around [llm-provider/make-provider (fn [name cfg] (responses/make name cfg))])
+  (it "routes with the saved OAuth device login under the Isaac root"
+    (let [filesystem (fs/mem-fs)
+          config     {:root "/auth"
+                      :providers {"chatgpt" {:api "responses" :auth "oauth-device"
+                                             :base-url "https://chatgpt.com/backend-api/codex"}}
+                      :models {"quick" {:model "gpt-5.4" :provider "chatgpt"}
+                               "sprint" {:model "sprint-wire"}}
+                      :crew {"cordelia" {:model "sprint" :dispatch {:dispatcher "quick" :candidates ["sprint"]}}}}
+          headers    (atom nil)]
+      (nexus/-with-nested-nexus {:fs filesystem}
+        (auth-store/save-tokens! "/auth" "chatgpt" {:access_token "dispatch-token" :expires_in 3600} filesystem)
+        (with-redefs [llm-http/post-sse! (fn [_ headers* _ _ process-event initial & _]
+                                           (reset! headers headers*)
+                                           (reduce (fn [acc event] (process-event event acc)) initial
+                                                   [{:type "response.output_text.delta"
+                                                     :delta "{\"target\":{\"model\":\"sprint\"}}"}
+                                                    {:type "response.completed" :response {}}]))]
+          (should= "sprint" (:model-ref (route-with {:config config})))
+          (should= "Bearer dispatch-token" (get @headers "Authorization"))))))
+
+  (it "carries root, session key and dispatcher context window when routing"
+    (let [seen (atom nil)
+          cfg (-> route-config
+                  (assoc :root "/config-root")
+                  (assoc-in [:models "quick"] {:model "quick-wire" :provider "chatgpt" :context-window 9876}))]
+      (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                    (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire" :context-window 9876})
+                    api/chat (fn [provider _]
+                              (reset! seen (api/config provider))
+                              {:content "{\"target\":{\"model\":\"sprint\"}}"})]
+        (should= "sprint" (:model-ref (route-with {:config cfg})))
+        (should= "/config-root" (:root @seen))
+        (should= "harbor" (:session-key @seen))
+        (should= 9876 (:context-window @seen)))))
+
+  (it "carries the nexus root and session key on an ack-only dispatch"
+    (let [seen (atom nil)
+          cfg (-> route-config
+                  (assoc :root "/config-root")
+                  (assoc-in [:models "quick"] {:model "quick-wire" :provider "chatgpt"})
+                  (assoc-in [:crew "cordelia" :dispatch] {:dispatcher "quick" :ack true}))]
+      (nexus/-with-nested-nexus {:root "/live-root"}
+        (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                      (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire" :context-window 32768})
+                      api/chat (fn [provider _]
+                                (reset! seen (api/config provider))
+                                {:content "{\"ack\":\"Aye!\"}"})]
+          (should= "Aye!" (:dispatch-ack (route-with {:config cfg})))
+          (should= "/live-root" (:root @seen))
+          (should= "harbor" (:session-key @seen))
+          (should= 32768 (:context-window @seen))))))
+  )
 
 (describe "live dispatch candidates"
   (it "resolves an explicit vector in id order"
