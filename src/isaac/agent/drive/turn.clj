@@ -1091,6 +1091,8 @@
                                       (reset! pending-aside* {:cycle cycle :text text :tool-calls tool-calls})
                                       (do
                                         (comm/on-cycle-end ch session-key cycle {:outcome :reply :text text :tool-calls []})
+                                        (when-let [control (:dispatch-ack-control ctx)]
+                                          (when-let [cancel! (:cancel! @control)] (cancel!)))
                                         (comm/on-reply ch session-key text))))))))
             end-aside!    (fn []
                             (when-let [{:keys [cycle text tool-calls]} @pending-aside*]
@@ -1414,6 +1416,20 @@
       {:message (.getMessage e)})
     {:error :exception :message (.getMessage e) :ex-class (.getName (class e))}))
 
+(defn- dispatch-ack! [charge ch session-key]
+  (when-let [text (:dispatch-ack charge)]
+    (let [lock (Object.)
+          replied? (atom false)
+          remaining-ms (max 0 (- (:dispatch-ack-delay-ms charge)
+                                 (long (/ (- (System/nanoTime) (:dispatch-start-ns charge)) 1000000))))
+          pending (future
+                    (when (pos? remaining-ms) (Thread/sleep remaining-ms))
+                    (locking lock
+                      (when-not @replied?
+                        (comm/on-bulletin ch session-key {:kind :dispatch/ack :text text})
+                        (log/info :dispatch/ack :session session-key :text text))))]
+      {:cancel! (fn [] (locking lock (reset! replied? true)) (future-cancel pending))})))
+
 (defn run-turn!
   "Drives a single turn from a resolved charge. The bridge rejects unresolved
    charges before they reach here."
@@ -1422,13 +1438,15 @@
         input       (:input charge)
         turn-id     (bridge/begin-turn! session-key)
         request-id  (or (:turn-id charge) (str (java.util.UUID/randomUUID)))
-        ctx         (turn-request/build-turn charge)
+        ack-control (atom nil)
+        ctx         (assoc (turn-request/build-turn charge) :dispatch-ack-control ack-control)
         ch          (or (:comm charge) null-comm/channel)
         observers   (observer/for-turn (:observers charge))
         finish!     #(-> (finish-turn! ch session-key % observers (:origin charge) request-id (:session-observers charge) (:config charge))
                          (as-> result (continuation/maybe-continue! charge ctx ch session-key result)))]
     (try
       (comm/on-turn-start ch session-key input)
+      (reset! ack-control (dispatch-ack! charge ch session-key))
       (session-observer/publish! session-key (:session-observers charge)
                                  {:event :turn-started :config (:config charge)})
       (notify-observers! observers :on-turn-started (observer-ctx session-key request-id nil) nil)
@@ -1447,6 +1465,7 @@
           (finish! (suspend/interrupt-result session-key))
           (finish! (record-exception! session-key t ctx))))
       (finally
+        (when-let [cancel! (:cancel! @ack-control)] (cancel!))
         (pool/release-all! (:pool-leases charge))
         (bridge/end-turn! session-key turn-id)))))
 

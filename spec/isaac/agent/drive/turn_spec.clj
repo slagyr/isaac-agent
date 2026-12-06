@@ -44,6 +44,21 @@
     (tool-registry/register! {:name "lens__read" :description "Read" :parameters {} :handler (fn [_] {:result "ok"})})
     ["lens__catalog" "lens__read"]))
 
+(describe "dispatch acknowledgement timing"
+  (it "cancels the bulletin when a reply beats the delay"
+    (let [events (atom [])
+          comm (memory-comm/channel events)
+          control (#'sut/dispatch-ack! {:dispatch-ack "Checking the beacon"
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 10000} comm "harbor")]
+      ((:cancel! control))
+      (should= [] @events)))
+  (it "sends no bulletin when the dispatcher has no ack"
+    (let [events (atom [])]
+      (should-be-nil (#'sut/dispatch-ack! {} (memory-comm/channel events) "harbor"))
+      (should= [] @events)))
+  )
+
 (describe "turn ending classification"
   (it "reports provider unavailability separately from context exhaustion"
     (should= :provider-unavailable

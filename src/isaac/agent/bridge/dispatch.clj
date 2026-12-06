@@ -17,8 +17,11 @@
               (try
                 (let [parsed (json/parse-stream (java.io.StringReader. (subs text start)) true)
                       model  (get-in parsed [:target :model])]
-                  (when (and (string? model) (not (str/blank? model)))
-                    {:model model :reason (:reason parsed)}))
+                  (when (or (and (string? model) (not (str/blank? model)))
+                            (and (string? (:ack parsed)) (not (str/blank? (:ack parsed)))))
+                    (cond-> {}
+                      (and (string? model) (not (str/blank? model))) (assoc :model model :reason (:reason parsed))
+                      (and (string? (:ack parsed)) (not (str/blank? (:ack parsed)))) (assoc :ack (:ack parsed)))))
                 (catch Exception _ nil)))
             (keep-indexed (fn [idx character] (when (= character \{) idx)) text)))))
 
@@ -35,13 +38,18 @@
                   (get-in % [:message :model])))
          last)))
 
-(defn- prompt [request candidates]
+(defn- crew-voice [request]
+  (let [soul (or (get-in (:config request) [:crew (:crew request) :soul]) "")]
+    (subs soul 0 (min 300 (count soul)))))
+
+(defn- prompt [request candidates ack?]
   (str "Prompt: " (:input request) "\nCandidates:\n"
        (str/join "\n" (map (fn [model-id]
                               (let [{:keys [description tags]} (get-in (:config request) [:models model-id])]
                                 (str model-id " | " (or description "") " | "
                                      (str/join ", " (map name (sort tags)))))) candidates))
-       "\nPrevious turn model: " (or (previous-model request) "none")))
+       "\nPrevious turn model: " (or (previous-model request) "none")
+       (when ack? (str "\nCrew: " (:crew request) "\nCrew voice: " (crew-voice request)))))
 
 (def ^:private SYSTEM
   "Choose one candidate. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
@@ -50,17 +58,19 @@
   (let [ctx (resolve/resolve-crew-context (:config request) (:crew request)
                                            {:model-override (id (:dispatcher dispatch))})
         provider (:provider ctx)
+        ack? (:ack dispatch)
         result (api/chat provider (api/build-prompt provider
-                              {:model (:model ctx) :soul SYSTEM
-                               :transcript [{:type "message" :message {:role "user" :content (prompt request candidates)}}]
+                              {:model (:model ctx) :soul (if ack? (str (when (seq candidates) SYSTEM) " Answer in JSON with \"ack\": one short line in the crew voice acknowledging the request. If no candidates, answer with only ack.") SYSTEM)
+                               :transcript [{:type "message" :message {:role "user" :content (prompt request candidates ack?)}}]
                                :include-tool-batching-hint? false}))]
     (if (:error result)
       {:error (:error result)}
-      (let [{:keys [model reason]} (parse-answer (:content result))]
+      (let [{:keys [model reason ack]} (parse-answer (:content result))
+            ack (when ack? ack)]
         (cond
-          (nil? model) {:fallback :unreadable}
-          (not (contains? (set candidates) model)) {:fallback :ineligible :model model}
-          :else {:model model :reason reason})))))
+          (and (seq candidates) (nil? model)) {:fallback :unreadable :ack ack}
+          (and (seq candidates) (not (contains? (set candidates) model))) {:fallback :ineligible :model model :ack ack}
+          :else {:model model :reason reason :ack ack})))))
 
 (defn route [request]
   (let [cfg (or (when (map? (:config request)) (:config request))
@@ -73,7 +83,7 @@
         dispatch (get-in cfg [:crew crew :dispatch])
         candidates (mapv id (:candidates dispatch))
         key (:session-key request)]
-    (if-not (and (seq candidates) (not (str/starts-with? (or (:input request) "") "/")))
+    (if-not (and (or (seq candidates) (:ack dispatch)) (not (str/starts-with? (or (:input request) "") "/")))
       request
       (cond
         (or (:model request) (:model-override request) (:model-ref request))
@@ -87,7 +97,10 @@
               work (future (try (select-model (assoc request :crew crew) dispatch candidates)
                                 (catch Throwable e {:error (.getMessage e)})))
               result (deref work (or (:timeout-ms dispatch) 3000) ::timeout)
-              elapsed (long (/ (- (System/nanoTime) start) 1000000))]
+              elapsed (long (/ (- (System/nanoTime) start) 1000000))
+              request (cond-> request (:ack result)
+                        (assoc :dispatch-ack (:ack result) :dispatch-start-ns start
+                               :dispatch-ack-delay-ms (or (:ack-delay-ms dispatch) 1500)))]
           (cond
             (= ::timeout result)
             (do (future-cancel work) (log/warn :dispatch/fallback :session key :reason :timeout) request)
@@ -99,6 +112,7 @@
             (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :model (:model result)) request)
 
             :else
-            (do (log/info :dispatch/routed :session key :model (:model result)
-                          :reason (:reason result) :elapsed-ms elapsed)
-                (assoc request :model-ref (:model result)))))))))
+            (do (when (:model result)
+                  (log/info :dispatch/routed :session key :model (:model result)
+                            :reason (:reason result) :elapsed-ms elapsed))
+                (cond-> request (:model result) (assoc :model-ref (:model result))))))))))

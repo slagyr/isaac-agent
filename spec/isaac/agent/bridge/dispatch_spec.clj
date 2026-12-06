@@ -1,7 +1,7 @@
 (ns isaac.agent.bridge.dispatch-spec
   (:require
     [isaac.agent.bridge.dispatch :as sut]
-    [speclj.core :refer [describe it should=]]))
+    [speclj.core :refer [describe it should= should]]))
 
 (describe "dispatcher answers"
   (it "reads a fenced JSON choice"
@@ -13,6 +13,9 @@
   (it "takes the first JSON object after non-JSON braces"
     (should= {:model "scholar" :reason nil}
              (sut/parse-answer "{thinking} {\"target\":{\"model\":\"scholar\"}}")))
+  (it "reads an acknowledgement without a routing choice"
+    (should= {:ack "On it, checking the beacon logs."}
+             (sut/parse-answer "{\"ack\":\"On it, checking the beacon logs.\"}")))
   (it "ignores answers without a target"
     (should= nil (sut/parse-answer "{\"reason\":\"deep\"}")))
   (it "ignores non-JSON answers"
@@ -55,6 +58,21 @@
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] (Thread/sleep 1000))]
       (should= nil (:model-ref (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :timeout-ms] 1)})))))
+  (it "keeps the crew model when only acknowledgement is enabled"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"ack\":\"Aye, checking.\"}"})]
+      (let [result (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch]
+                                                 {:dispatcher "quick" :ack true})})]
+        (should= nil (:model-ref result))
+        (should= "Aye, checking." (:dispatch-ack result)))))
+  (it "does not schedule an acknowledgement when the answer omits it"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider ::provider :model "quick-wire"})
+                  isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
+                  isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"sprint\"}}"})]
+      (should= nil (:dispatch-ack (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :ack] true)})))))
   (it "rejects an ineligible model"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
                   (fn [& _] {:provider ::provider :model "quick-wire"})

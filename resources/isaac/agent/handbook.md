@@ -106,6 +106,16 @@ Watch `:dispatch/routed` (info: session, model, reason, elapsed-ms),
 (warn: session, reason; includes model for ineligible answers and error for
 provider failures).
 
+For an immediate acknowledgement, add `:ack true` to `:dispatch`. The dispatcher
+receives the crew name and the first 300 characters of its soul, and can return
+an `"ack"` string alongside the routing choice. With no `:candidates`, it only
+writes the ack; the turn stays on the crew's model. An ack reaches the turn's
+comm via `on-bulletin` as `{:kind :dispatch/ack :text "…"}` after
+`:ack-delay-ms` (default 1500 ms) measured from dispatch start, unless the reply
+arrives first. It is logged as `:dispatch/ack` (info: session, text). Neither
+the dispatcher response nor its ack enters the session transcript or the main
+model's messages. No bulletin is sent when the dispatcher omits the ack.
+
 ## Prompt headers: troubleshooting
 
 - **A prompt is missing from `prompt__list`, or its header is reported as broken.**

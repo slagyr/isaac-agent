@@ -137,7 +137,7 @@
    model) returns a charge marked :charge/unresolved with a :charge/reason
    keyword."
   [{:keys [session-key input comm crew config model model-ref model-override model-cfg effort
-           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error
+           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error dispatch-ack dispatch-start-ns dispatch-ack-delay-ms
            context-mode-override session-store] :as request}]
   (let [config*         (or (when (map? config) config) (loader/snapshot "charge build fallback — no :config passed (entry seed)") {})
         ss*             (or session-store (store/registered-store))
@@ -176,6 +176,9 @@
                                 (some? session-observers) (assoc :session-observers session-observers)
                                 (seq resource-pools) (assoc :resource-pools resource-pools)
                                 (some? cycle) (assoc :cycle cycle)
+                                dispatch-ack (assoc :dispatch-ack dispatch-ack
+                                                    :dispatch-start-ns dispatch-start-ns
+                                                    :dispatch-ack-delay-ms dispatch-ack-delay-ms)
                                 context-mode-override (assoc :context-mode-override context-mode-override))]
     (cond (:error dispatch-error) (unresolved-charge base (:error dispatch-error))
           unknown? (unresolved-charge base :unknown-crew)

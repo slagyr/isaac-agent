@@ -480,6 +480,8 @@
      {:dispatch {:type :map
                  :description "Optional dispatcher model and eligible candidates for per-turn routing"
                  :schema {:dispatcher {:type :id}
+                          :ack {:type :boolean}
+                          :ack-delay-ms {:type :int}
                           :candidates {:type :seq :spec {:type :id}}
                           :timeout-ms {:type :int :validations [:positive?]}}}
       :max-timers {:type :int
