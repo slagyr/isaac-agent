@@ -159,20 +159,40 @@
               (model-ref-error path-prefix entity-id model-id))))
         entities))
 
+(defn- tag-selection? [selection]
+  (and (map? selection) (= #{:tags} (set (keys selection)))
+       (vector? (:tags selection)) (every? keyword? (:tags selection))))
+
+(defn- candidate-errors [prefix selection known]
+  (cond
+    (vector? selection)
+    (keep-indexed (fn [idx model-id]
+                    (when-not (contains? known (->id model-id))
+                      {:key (str prefix ".candidates[" idx "]")
+                       :value "references undefined model" :bad-value (->id model-id)}))
+                  selection)
+    (or (nil? selection) (= :all selection) (tag-selection? selection)) []
+    :else [{:key (str prefix ".candidates")
+            :value "must be a vector of model ids, {:tags [keyword ...]}, or :all"}]))
+
 (defn- dispatch-model-errors [config known]
   (mapcat (fn [[crew-id {:keys [dispatch]}]]
-            (let [prefix (str "crew." (->id crew-id) ".dispatch")
-                  valid? #(contains? known (->id %))]
-              (concat (when (and (:dispatcher dispatch) (not (valid? (:dispatcher dispatch))))
+            (let [prefix (str "crew." (->id crew-id) ".dispatch")]
+              (concat (when (and (:dispatcher dispatch) (not (contains? known (->id (:dispatcher dispatch)))))
                         [{:key (str prefix ".dispatcher") :value "references undefined model"
                           :bad-value (->id (:dispatcher dispatch))}])
-                      (keep-indexed (fn [idx model-id]
-                                      (when-not (valid? model-id)
-                                        {:key (str prefix ".candidates[" idx "]")
-                                         :value "references undefined model"
-                                         :bad-value (->id model-id)}))
-                                    (:candidates dispatch)))))
+                      (candidate-errors prefix (:candidates dispatch) known))))
           (:crew config)))
+
+(defn- dispatch-tag-warnings [config]
+  (for [[crew-id {:keys [dispatch]}] (:crew config)
+        :let [selection (:candidates dispatch)]
+        :when (and (tag-selection? selection)
+                   (not-any? (fn [model]
+                               (some (set (:tags model)) (:tags selection)))
+                             (vals (:models config))))]
+    {:key (str "crew." (->id crew-id) ".dispatch.candidates")
+     :value "no configured model carries any of the requested tags"}))
 
 (defn check-crew-model-aliases
   "Accept a crew (or defaults) model that matches either a registered model id
@@ -187,7 +207,7 @@
                           [{:key       "defaults.crew.model"
                             :value     "references undefined model"
                             :bad-value (->id defaults-model)}]))))
-     :warnings []}))
+     :warnings (vec (dispatch-tag-warnings config))}))
 
 (defn check-crew-broad-directories
   [{:keys [config root]}]

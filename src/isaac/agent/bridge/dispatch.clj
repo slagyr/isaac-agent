@@ -72,6 +72,20 @@
           (and (seq candidates) (not (contains? (set candidates) model))) {:fallback :ineligible :model model :ack ack}
           :else {:model model :reason reason :ack ack})))))
 
+(defn resolve-candidates
+  "Resolve the current selection against this turn's config, in model id order."
+  [cfg selection]
+  (let [models (:models cfg)]
+    (->> (cond
+           (vector? selection) (map id selection)
+           (= :all selection) (keys models)
+           (and (map? selection) (vector? (:tags selection)))
+           (for [[model-id model] models
+                 :when (some (set (:tags model)) (:tags selection))]
+             model-id)
+           :else [])
+         sort vec)))
+
 (defn route [request]
   (let [cfg (or (when (map? (:config request)) (:config request))
                 (some-> (:config request) deref)
@@ -81,10 +95,12 @@
         session (when (and ss (:session-key request)) (store/get-session ss (:session-key request)))
         crew (id (or (:crew request) (:crew session)))
         dispatch (get-in cfg [:crew crew :dispatch])
-        candidates (mapv id (:candidates dispatch))
+        candidates (resolve-candidates cfg (:candidates dispatch))
         key (:session-key request)]
     (if-not (and (or (seq candidates) (:ack dispatch)) (not (str/starts-with? (or (:input request) "") "/")))
-      request
+      (do (when (and (map? (:candidates dispatch)) (empty? candidates))
+            (log/warn :dispatch/skipped :session key :reason :no-candidates))
+          request)
       (cond
         (or (:model request) (:model-override request) (:model-ref request))
         (do (log/info :dispatch/skipped :session key :reason :explicit-model) request)

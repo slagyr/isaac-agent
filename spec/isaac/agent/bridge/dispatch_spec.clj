@@ -1,6 +1,7 @@
 (ns isaac.agent.bridge.dispatch-spec
   (:require
     [isaac.agent.bridge.dispatch :as sut]
+    [isaac.foundation.logger :as log]
     [speclj.core :refer [describe it should= should]]))
 
 (describe "dispatcher answers"
@@ -79,3 +80,30 @@
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"grand\"}}"})]
       (should= nil (:model-ref (route-with {}))))))
+
+(describe "live dispatch candidates"
+  (it "resolves an explicit vector in id order"
+    (should= ["scholar" "sprint"]
+             (sut/resolve-candidates route-config ["sprint" "scholar"])))
+  (it "resolves any matching tag, excluding untagged models"
+    (should= ["scholar" "sprint"]
+             (sut/resolve-candidates (-> route-config
+                                         (assoc-in [:models "scholar" :tags] #{:deep})
+                                         (assoc-in [:models "sprint" :tags] #{:quick}))
+                                     {:tags [:quick :deep]})))
+  (it "offers all models including the dispatcher only when selected"
+    (should= ["quick" "scholar" "sprint"]
+             (sut/resolve-candidates (assoc-in route-config [:models "quick"] {}) :all)))
+  (it "a retagged model joins the next turn's selection"
+    (let [cfg (assoc-in route-config [:crew "cordelia" :dispatch :candidates] {:tags [:deep]})]
+      (should= [] (sut/resolve-candidates cfg {:tags [:deep]}))
+      (should= ["scholar"] (sut/resolve-candidates (assoc-in cfg [:models "scholar" :tags] #{:deep})
+                                                  {:tags [:deep]}))))
+  (it "an empty tag match skips the dispatcher and logs why"
+    (log/capture-logs
+      (with-redefs [isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
+        (should= nil (:model-ref (route-with {:config (assoc-in route-config
+                                                         [:crew "cordelia" :dispatch :candidates]
+                                                         {:tags [:deep]})})))
+        (should (some #(and (= :dispatch/skipped (:event %))
+                            (= :no-candidates (:reason %))) @log/captured-logs))))))

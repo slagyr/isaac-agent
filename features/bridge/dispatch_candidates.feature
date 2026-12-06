@@ -42,7 +42,6 @@ Feature: A crew chooses its dispatch candidates by tag, or offers every model
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: candidates chosen by tag route to a tagged model
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                | value           |
@@ -63,7 +62,6 @@ Feature: A crew chooses its dispatch candidates by tag, or offers every model
       | level | event            | session | model   | reason           |
       | :info | :dispatch/routed | harbor  | scholar | deep coding work |
 
-  @wip
   Scenario: a model without the tag is ineligible
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                | value           |
@@ -80,7 +78,6 @@ Feature: A crew chooses its dispatch candidates by tag, or offers every model
       | level | event              | session | model   | reason      |
       | :warn | :dispatch/fallback | harbor  | lantern | :ineligible |
 
-  @wip
   Scenario: :all offers every configured model
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                | value |

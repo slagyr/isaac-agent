@@ -304,3 +304,23 @@
                   hits   (filter #(= "crew.main.cycle-limit" (:key %)) (:errors result))]
               (should (seq hits))
               (should (re-find #":cycle \{:limit" (:value (first hits)))))))))))
+
+(describe "dispatch candidate forms"
+  (it "accepts all models"
+    (should= {:errors [] :warnings []}
+             (sut/check-crew-model-aliases {:config {:crew {"cordelia" {:dispatch {:candidates :all}}}}})))
+  (it "warns when no configured model carries a requested tag"
+    (let [{:keys [errors warnings]} (sut/check-crew-model-aliases
+                                      {:config {:crew {"cordelia" {:dispatch {:candidates {:tags [:deep]}}}}
+                                                :models {"quick" {:tags #{:quick}}}}})]
+      (should= [] errors)
+      (should= "crew.cordelia.dispatch.candidates" (:key (first warnings)))))
+  (it "rejects non-keyword tags"
+    (let [{:keys [errors]} (sut/check-crew-model-aliases
+                             {:config {:crew {"cordelia" {:dispatch {:candidates {:tags ["deep"]}}}}}})]
+      (should= "crew.cordelia.dispatch.candidates" (:key (first errors)))))
+  (it "rejects an unknown form with the three accepted forms in the message"
+    (let [{:keys [errors]} (sut/check-crew-model-aliases
+                             {:config {:crew {"cordelia" {:dispatch {:candidates :unknown}}}}})]
+      (should= "crew.cordelia.dispatch.candidates" (:key (first errors)))
+      (should (re-find #"vector.*\{:tags.*:all" (:value (first errors)))))))

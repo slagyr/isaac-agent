@@ -482,7 +482,7 @@
                  :schema {:dispatcher {:type :id}
                           :ack {:type :boolean}
                           :ack-delay-ms {:type :int}
-                          :candidates {:type :seq :spec {:type :id}}
+                          :candidates {:type :ignore :description "Vector of model ids, {:tags [keyword ...]}, or :all"}
                           :timeout-ms {:type :int :validations [:positive?]}}}
       :max-timers {:type :int
                    :description "Maximum pending timers per session (default 10)"

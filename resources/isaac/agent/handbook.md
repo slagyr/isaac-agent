@@ -84,9 +84,15 @@ Opt a crew into per-turn model routing with `crew.<id>.dispatch`:
 {:dispatcher "quick" :candidates ["sprint" "scholar"] :timeout-ms 3000}
 ```
 
-All three model ids must exist in `models` (the dispatcher need not be a
-candidate). Each model can have a one-line `:description` and keyword-set
-`:tags`, such as `#{:quick :coding}`. The dispatcher sees the current prompt,
+`:candidates` accepts a vector of model ids (each must exist in `models`),
+`{:tags [:routable]}` (any matching model tag), or `:all` (every configured
+model). For example, tag models with `:tags #{:routable}` and configure the
+crew with `:candidates {:tags [:routable]}`. Selection uses the live model
+config each turn, sorted by model id; the dispatcher itself is offered only
+when selected. An unmatched tag selection warns during config validation and
+skips dispatch with `:dispatch/skipped` (warn, `:no-candidates`); with `:ack true`
+the acknowledgement still runs. Each model can have a one-line `:description`
+and keyword-set `:tags`, such as `#{:quick :coding}`. The dispatcher sees the current prompt,
 one line per candidate (id, description, tags), and the previous turn's model.
 It answers in plain JSON text:
 `{"target":{"model":"scholar"},"reason":"deep coding work"}`. Fenced JSON
