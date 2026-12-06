@@ -23,7 +23,8 @@
             :models            {:type :ignore :description "All configured models map"}
             :module-index      {:type :ignore :description "Module index map"}
             :context-window    {:type :long :description "Context window token limit"}
-            :model             {:type :string :description "Resolved model id"}
+            :model             {:type :string :description "Resolved provider model string"}
+            :model-id          {:type :string :description "Configured model id"}
             :model-cfg         {:type :ignore :description "Model configuration map"}
             :provider          {:type :ignore :description "Resolved LLM provider Api instance"}
             :provider-cfg      {:type :ignore :description "Provider configuration map"}
@@ -137,7 +138,7 @@
    model) returns a charge marked :charge/unresolved with a :charge/reason
    keyword."
   [{:keys [session-key input comm crew config model model-ref model-override model-cfg effort
-           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error dispatch-ack dispatch-start-ns dispatch-ack-delay-ms
+           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error dispatch-result dispatch-ack dispatch-start-ns dispatch-ack-delay-ms
            context-mode-override session-store] :as request}]
   (let [config*         (or (when (map? config) config) (loader/snapshot "charge build fallback — no :config passed (entry seed)") {})
         ss*             (or session-store (store/registered-store))
@@ -153,6 +154,11 @@
                                                                              :context-mode-override  context-mode-override}
                                                                             session-entry)))
         model*          (delay (or model (get-in @session-context [:model-cfg :model]) (:model @session-context)))
+        model-id        (or (session-ctx/normalize-model-ref model-ref)
+                            (session-ctx/normalize-model-ref model-override)
+                            (session-model-override session-entry)
+                            (session-ctx/normalize-model-ref (get-in config* [:crew crew-id :model]))
+                            (some (fn [[id cfg]] (when (= (:model cfg) @model*) (name id))) (:models config*)))
         sender          (or from {:kind :submit})
         for-party       (or (:for request) (when (= :handle (:kind sender)) sender))
         base            (cond-> {:session-key   session-key
@@ -176,6 +182,7 @@
                                 (some? session-observers) (assoc :session-observers session-observers)
                                 (seq resource-pools) (assoc :resource-pools resource-pools)
                                 (some? cycle) (assoc :cycle cycle)
+                                dispatch-result (assoc :dispatch-result dispatch-result)
                                 dispatch-ack (assoc :dispatch-ack dispatch-ack
                                                     :dispatch-start-ns dispatch-start-ns
                                                     :dispatch-ack-delay-ms dispatch-ack-delay-ms)
@@ -191,6 +198,7 @@
                              :effort         (or effort (:effort @session-context))
                              :cwd            (:cwd @session-context)
                              :model          @model*
+                             :model-id       model-id
                              :model-cfg      (or model-cfg (:model-cfg @session-context))
                              :nonce          (:nonce @session-context)
                              :provider       (ensure-provider (or provider (:provider @session-context)) config*)

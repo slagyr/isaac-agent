@@ -99,7 +99,14 @@ It answers in plain JSON text:
 and surrounding prose are accepted; only a candidate id can be chosen. The
 one-shot dispatcher call uses the model's normal provider without tools, never
 streams to the comm, and neither its prompt nor its answer enters the session
-transcript. The actual answer is recorded under the selected model.
+transcript. The actual answer is recorded under the selected model. The turn result passed to
+`on-turn-end` includes `:model`, the configured id of the model that handled
+the final answer (including a session `/model` choice or a model fallback).
+When dispatch ran, the result also includes `:dispatch` with `{:model id
+:reason text}` for a routed turn or `{:fallback reason}` for an unreadable,
+ineligible, timed-out, or failed dispatcher. Skipped dispatch leaves `:dispatch`
+absent. The dispatcher sees the previous turn's configured model id, not its
+provider model string.
 
 An unreadable answer (`:unreadable`), non-candidate choice (`:ineligible`),
 provider failure (`:error`), or timeout (`:timeout`) falls back to the crew's

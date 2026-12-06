@@ -118,7 +118,6 @@ Feature: A dispatcher picks the model for each turn
       | level | event              | session | reason   |
       | :warn | :dispatch/fallback | harbor  | :timeout |
 
-  @wip
   Scenario: the turn's result names the model that handled it and why
     Given the following model responses are queued:
       | type | content                                                        | model        |
@@ -129,7 +128,6 @@ Feature: A dispatcher picks the model for each turn
       | event    | result.model | result.dispatch.model | result.dispatch.reason |
       | turn-end | scholar      | scholar               | deep coding work       |
 
-  @wip
   Scenario: a turn the dispatcher didn't route still names its model
     Given the following model responses are queued:
       | type | content              | model       |

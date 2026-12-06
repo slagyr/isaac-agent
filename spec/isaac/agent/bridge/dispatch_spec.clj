@@ -55,6 +55,22 @@
                   isaac.agent.session.store.spi/get-session (fn [& _] {:model "scholar"})
                   isaac.agent.llm.api.protocol/chat (fn [& _] (throw (Exception. "unexpected call")))]
       (should= nil (:model-ref (route-with {})))))
+  (it "records the dispatcher choice and its reason"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
+                  api/chat (fn [& _] {:content "{\"target\":{\"model\":\"scholar\"},\"reason\":\"deep work\"}"})]
+      (should= {:model "scholar" :reason "deep work"}
+               (:dispatch-result (route-with {})))))
+  (it "does not record dispatch for a pinned turn"
+    (should= nil (:dispatch-result (route-with {:model-ref "scholar"}))))
+  (it "records every dispatch failure category"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})]
+      (doseq [[answer expected] [[{:content "unreadable"} :unreadable]
+                                 [{:content "{\"target\":{\"model\":\"grand\"}}"} :ineligible]
+                                 [{:error :unavailable} :error]]]
+        (with-redefs [api/chat (fn [& _] answer)]
+          (should= {:fallback expected} (:dispatch-result (route-with {})))))))
   (it "falls back when the provider returns an error"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
                   (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
@@ -66,7 +82,7 @@
                   (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] (Thread/sleep 1000))]
-      (should= nil (:model-ref (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :timeout-ms] 1)})))))
+      (should= {:fallback :timeout} (:dispatch-result (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :timeout-ms] 1)})))))
   (it "keeps the crew model when only acknowledgement is enabled"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
                   (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
@@ -170,3 +186,30 @@
                                                          {:tags [:deep]})})))
         (should (some #(and (= :dispatch/skipped (:event %))
                             (= :no-candidates (:reason %))) @log/captured-logs))))))
+
+(describe "dispatcher instructions and previous model"
+  (it "asks for a request-specific ack without routing chatter"
+    (should (re-find #"(?s)ack.*crew.*asked.*Do not mention models, routing" (deref #'sut/ACK-INSTRUCTION))))
+  (it "uses the configured id for a recorded provider model"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] nil)
+                  isaac.agent.session.store.spi/get-transcript
+                  (fn [& _] [{:message {:role "assistant" :model "scholar-wire"}}])]
+      (should= "scholar" (#'sut/previous-model {:session-key "harbor" :config route-config}))))
+  (it "does not guess when a provider string matches multiple ids or none"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] nil)
+                  isaac.agent.session.store.spi/get-transcript
+                  (fn [& _] [{:message {:role "assistant" :model "scholar-wire"}}])]
+      (should= "unknown" (#'sut/previous-model {:session-key "harbor" :config (assoc-in route-config [:models "twin"] {:model "scholar-wire"})})))
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] nil)
+                  isaac.agent.session.store.spi/get-transcript
+                  (fn [& _] [{:message {:role "assistant" :model "orphan-wire"}}])]
+      (should= "unknown" (#'sut/previous-model {:session-key "harbor" :config route-config}))))
+  (it "uses the last result id over the transcript's provider string"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] {:last-turn-model "sprint"})
+                  isaac.agent.session.store.spi/get-transcript
+                  (fn [& _] [{:message {:role "assistant" :model "scholar-wire"}}])]
+      (should= "sprint" (#'sut/previous-model {:session-key "harbor" :config route-config})))))

@@ -25,6 +25,10 @@
       (should= "joe" (:id entry))
       (should (:mutable? (get-in sut/Session [:schema :title])))))
 
+  (it "retains the last turn model id across session reads"
+    (should= "scholar" (:last-turn-model (sut/conform-read {:id "harbor" :name "Harbor"
+                                                             :last-turn-model "scholar"}))))
+
   (it "drops unknown keys on read"
     (should-not (contains? (sut/conform-read {:id "alpha" :name "Alpha" :mystery true}) :mystery)))
 

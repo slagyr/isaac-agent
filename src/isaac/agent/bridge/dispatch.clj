@@ -33,11 +33,23 @@
   (or (:session-store request) (nexus/get-in [:sessions :store]) (store/registered-store)))
 
 (defn- previous-model [request]
-  (when-let [ss (session-store request)]
-    (->> (store/get-transcript ss (:session-key request))
-         (keep #(when (= "assistant" (get-in % [:message :role]))
-                  (get-in % [:message :model])))
-         last)))
+  (let [ss (session-store request)
+        cfg (:config request)
+        recorded (when ss (some-> (store/get-session ss (:session-key request)) :last-turn-model))
+        provider-model (when ss
+                         (->> (store/get-transcript ss (:session-key request))
+                              (keep #(when (= "assistant" (get-in % [:message :role]))
+                                       (get-in % [:message :model])))
+                              last))
+        ids (for [[model-id model-cfg] (:models cfg)
+                  :when (= provider-model (id (:model model-cfg)))]
+              (id model-id))]
+    (or recorded
+        (when provider-model
+          (if (contains? (set (map id (keys (:models cfg)))) provider-model)
+            provider-model
+            (if (= 1 (count ids)) (first ids) "unknown")))
+        "unknown")))
 
 (defn- crew-voice [request]
   (let [soul (or (get-in (:config request) [:crew (:crew request) :soul]) "")]
@@ -49,11 +61,14 @@
                               (let [{:keys [description tags]} (get-in (:config request) [:models model-id])]
                                 (str model-id " | " (or description "") " | "
                                      (str/join ", " (map name (sort tags)))))) candidates))
-       "\nPrevious turn model: " (or (previous-model request) "none")
+       "\nPrevious turn model: " (previous-model request)
        (when ack? (str "\nCrew: " (:crew request) "\nCrew voice: " (crew-voice request)))))
 
 (def ^:private SYSTEM
   "Choose one candidate. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
+
+(def ^:private ACK-INSTRUCTION
+  " Answer in JSON with \"ack\": one short line in the crew voice acknowledging what the user asked and what the crew is about to do. Do not mention models, routing, switching or the dispatcher. If no candidates, answer with only ack.")
 
 (defn- select-model [request dispatch candidates]
   (let [ctx (resolve/resolve-crew-context (:config request) (:crew request)
@@ -64,7 +79,7 @@
                                                              [:thinking-budget-max :think-mode :stateful :vision]))
         ack? (:ack dispatch)
         result (api/chat provider (api/build-prompt provider
-                              {:model (:model ctx) :soul (if ack? (str (when (seq candidates) SYSTEM) " Answer in JSON with \"ack\": one short line in the crew voice acknowledging the request. If no candidates, answer with only ack.") SYSTEM)
+                              {:model (:model ctx) :soul (if ack? (str (when (seq candidates) SYSTEM) ACK-INSTRUCTION) SYSTEM)
                                :transcript [{:type "message" :message {:role "user" :content (prompt request candidates ack?)}}]
                                :include-tool-batching-hint? false}))]
     (if (:error result)
@@ -123,16 +138,21 @@
                                :dispatch-ack-delay-ms (or (:ack-delay-ms dispatch) 1500)))]
           (cond
             (= ::timeout result)
-            (do (future-cancel work) (log/warn :dispatch/fallback :session key :reason :timeout) request)
+            (do (future-cancel work) (log/warn :dispatch/fallback :session key :reason :timeout)
+                (assoc request :dispatch-result {:fallback :timeout}))
 
             (:error result)
-            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result)) request)
+            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result))
+                (assoc request :dispatch-result {:fallback :error}))
 
             (:fallback result)
-            (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :model (:model result)) request)
+            (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :model (:model result))
+                (assoc request :dispatch-result {:fallback (:fallback result)}))
 
             :else
             (do (when (:model result)
                   (log/info :dispatch/routed :session key :model (:model result)
                             :reason (:reason result) :elapsed-ms elapsed))
-                (cond-> request (:model result) (assoc :model-ref (:model result))))))))))
+                (cond-> request
+                  (:model result) (assoc :model-ref (:model result)
+                                         :dispatch-result (select-keys result [:model :reason]))))))))))

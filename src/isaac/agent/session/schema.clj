@@ -70,6 +70,7 @@
                                            :message "crew does not exist"})
             :observers           (mutable {:type :seq :spec {:type :keyword}})
             :model               (mutable {:type :string})
+            :last-turn-model     (system-managed {:type :string})
             :provider            (mutable {:type :string})
             :tags                (mutable {:type :ignore
                                            :set-type? true

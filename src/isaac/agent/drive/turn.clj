@@ -1301,54 +1301,55 @@
                                  finalize-turn-result)))
             ;; A clean loop may become a non-reply after the silence or wrap-up guard.
             _            (when-not kept-loop? (keep-cycle-usage! ctx session-key result))]
-        (with-reported-spend
-        (let [{:keys [model provider-name]} @active*
-              answered result
-              result   (if (bridge/cancelled? session-key)
-                         result
-                         (provider-wall/normalize result config provider-name))]
-          (log/debug :turn/model-response-summary
-                     :session session-key
-                     :provider provider-name
-                     :error (:error answered)
-                     :assistant-content-chars (count (or (get-in answered [:response :content]) ""))
-                     :tool-calls-count (count (:tool-calls answered))
-                     :executed-tools-count @tool-count)
-          (cond
-            (or (= :cancelled (:error result))
-                (:cancelled? result)
-                (bridge/cancelled-response? result)
-                (bridge/cancelled? session-key))
-            ;; The turn's cost rides along so :turn/ended reports it. A Stop
-            ;; that lands after a clean reply skips store-response!: keep it.
-            (do
-              (when-not (or kept-loop? (kept-usage? answered))
-                (keep-cycle-usage! ctx session-key (assoc answered :cancelled? true)))
-              (cond-> (suspend/interrupt-result session-key)
-                (map? (:usage loop-result)) (assoc :usage (interrupted-usage loop-result))))
+        (let [turn-result (with-reported-spend
+                            (let [{:keys [model provider-name]} @active*
+                                  answered result
+                                  result   (if (bridge/cancelled? session-key)
+                                             result
+                                             (provider-wall/normalize result config provider-name))]
+                              (log/debug :turn/model-response-summary
+                                         :session session-key
+                                         :provider provider-name
+                                         :error (:error answered)
+                                         :assistant-content-chars (count (or (get-in answered [:response :content]) ""))
+                                         :tool-calls-count (count (:tool-calls answered))
+                                         :executed-tools-count @tool-count)
+                              (cond
+                                (or (= :cancelled (:error result))
+                                    (:cancelled? result)
+                                    (bridge/cancelled-response? result)
+                                    (bridge/cancelled? session-key))
+                                ;; The turn's cost rides along so :turn/ended reports it. A Stop
+                                ;; that lands after a clean reply skips store-response!: keep it.
+                                (do
+                                  (when-not (or kept-loop? (kept-usage? answered))
+                                    (keep-cycle-usage! ctx session-key (assoc answered :cancelled? true)))
+                                  (cond-> (suspend/interrupt-result session-key)
+                                    (map? (:usage loop-result)) (assoc :usage (interrupted-usage loop-result))))
 
-            (weather/weather-reason result)
-            (let [ss (or (:session-store ctx) (nexus/get-in [:sessions :store]))]
-              (if ss
-                (cond-> (weather/stamp-weather! ss session-key result
-                                                {:cfg      config
-                                                 :provider provider-name
-                                                 :model    model
-                                                 :now      (turn-now)
-                                                 :model-override (:model-override charge)
-                                                 :observers (:observers charge)
-                                                 :turn-id (:turn-id charge)})
-                  ;; Kept above; carried so :turn/ended reports what the park cost.
-                  (map? (:usage answered)) (assoc :usage (:usage answered)))
-                result))
+                                (weather/weather-reason result)
+                                (let [ss (or (:session-store ctx) (nexus/get-in [:sessions :store]))]
+                                  (if ss
+                                    (cond-> (weather/stamp-weather! ss session-key result
+                                                                    {:cfg      config
+                                                                     :provider provider-name
+                                                                     :model    model
+                                                                     :now      (turn-now)
+                                                                     :model-override (:model-override charge)
+                                                                     :observers (:observers charge)
+                                                                     :turn-id (:turn-id charge)})
+                                      ;; Kept above; carried so :turn/ended reports what the park cost.
+                                      (map? (:usage answered)) (assoc :usage (:usage answered)))
+                                    result))
 
-            :else
-            (do
-              (when-not (:error result)
-                (log/debug :chat/stream-completed :session session-key))
-              (or (process-response! ctx session-key result {:model model :provider provider-name})
-                  result))))
-        (::spent-usage loop-result))))))
+                                :else
+                                (do
+                                  (when-not (:error result)
+                                    (log/debug :chat/stream-completed :session session-key))
+                                  (or (process-response! ctx session-key result {:model model :provider provider-name})
+                                      result))))
+                            (::spent-usage loop-result))]
+          (assoc turn-result :model-id (or (:id @active*) (:model-id charge))))))))
 
 (defn- run-turn-body!
   "The successful-path pipeline. Returns the result that finish-turn! should
@@ -1442,8 +1443,18 @@
         ctx         (assoc (turn-request/build-turn charge) :dispatch-ack-control ack-control)
         ch          (or (:comm charge) null-comm/channel)
         observers   (observer/for-turn (:observers charge))
-        finish!     #(-> (finish-turn! ch session-key % observers (:origin charge) request-id (:session-observers charge) (:config charge))
-                         (as-> result (continuation/maybe-continue! charge ctx ch session-key result)))]
+        finish!     (fn [body-result]
+                      (let [result (-> body-result
+                                       (assoc :model (or (:model-id body-result) (:model-id charge) (:model charge)))
+                                       (cond-> (:dispatch-result charge)
+                                         (assoc :dispatch (:dispatch-result charge)))
+                                       (dissoc :model-id))]
+                        (when-let [ss (or (:session-store charge) (store/registered-store))]
+                          (when (store/get-session ss session-key)
+                            (store/update-session! ss session-key {:last-turn-model (:model result)})))
+                        (-> (finish-turn! ch session-key result observers (:origin charge) request-id
+                                          (:session-observers charge) (:config charge))
+                            (as-> finished (continuation/maybe-continue! charge ctx ch session-key finished)))))]
     (try
       (comm/on-turn-start ch session-key input)
       (reset! ack-control (dispatch-ack! charge ch session-key))

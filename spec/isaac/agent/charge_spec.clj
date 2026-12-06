@@ -131,6 +131,27 @@
           (should= "N0NCE-stubbed" (:nonce charge))
           (should= 4096 (:context-window charge)))))
 
+    (it "keeps the crew model id separate from its provider string"
+      (with-redefs [session-ctx/resolve-behavior
+                    (fn [_ _] (stub-behavior "main" "You are Atticus." "spark-wire" 4096))]
+        (let [cfg (assoc-in base-cfg [:models test-model-id :model] "spark-wire")
+              ch (sut/build {:session-key "s1" :input "hello" :config cfg})]
+          (should= test-model-id (:model-id ch))
+          (should= "spark-wire" (:model ch)))))
+
+    (it "keeps a session /model id and dispatch outcome on the charge"
+      (let [ss (reify store/SessionStore
+                 (get-session [_ _] {:model "scholar"}))
+            cfg (-> base-cfg
+                    (assoc-in [:models "scholar"] {:model "scholar-wire"})
+                    (assoc-in [:crew "main" :model] test-model-id))]
+        (with-redefs [session-ctx/resolve-behavior
+                      (fn [_ _] (stub-behavior "main" "You are Atticus." "scholar-wire" 4096))]
+          (let [ch (sut/build {:session-key "s1" :input "hello" :session-store ss
+                               :config cfg :dispatch-result {:fallback :unreadable}})]
+            (should= "scholar" (:model-id ch))
+            (should= {:fallback :unreadable} (:dispatch-result ch))))))
+
     (it "uses defaults.crew when the request and session are unlabeled"
       (let [cfg (assoc base-cfg
                        :defaults {:frequencies {:crew marigold/first-mate}}
