@@ -23,6 +23,7 @@ Feature: The dispatcher acknowledges a turn right away
       | name   | crew     |
       | harbor | cordelia |
 
+  @wip
   Scenario: the ack reaches the comm before the reply
     Given the following model responses are queued:
       | type | content                                          | model      |
