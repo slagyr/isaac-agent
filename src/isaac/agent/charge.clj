@@ -24,6 +24,7 @@
             :module-index      {:type :ignore :description "Module index map"}
             :context-window    {:type :long :description "Context window token limit"}
             :model             {:type :string :description "Resolved provider model string"}
+            :model-override    {:type :string :description "Explicit model alias for this turn"}
             :model-id          {:type :string :description "Configured model id"}
             :model-cfg         {:type :ignore :description "Model configuration map"}
             :provider          {:type :ignore :description "Resolved LLM provider Api instance"}
@@ -186,6 +187,7 @@
                                 (some? session-observers) (assoc :session-observers session-observers)
                                 (seq resource-pools) (assoc :resource-pools resource-pools)
                                 (some? cycle) (assoc :cycle cycle)
+                                model-override (assoc :model-override (session-ctx/normalize-model-ref model-override))
                                 dispatch-result (assoc :dispatch-result dispatch-result)
                                 dispatch-ack (assoc :dispatch-ack dispatch-ack
                                                     :dispatch-ack-model dispatch-ack-model

@@ -194,6 +194,70 @@
     {:key (str "crew." (->id crew-id) ".dispatch.candidates")
      :value "no configured model carries any of the requested tags"}))
 
+(defn- router-edges [config alias]
+  (let [dispatch (get-in config [:models alias :dispatch])]
+    (when dispatch
+      (concat (when (:dispatcher dispatch) [(->id (:dispatcher dispatch))])
+              ((requiring-resolve 'isaac.agent.bridge.dispatch/resolve-candidates)
+               config (:candidates dispatch))))))
+
+(defn- router-cycle [config start]
+  (letfn [(walk [alias path]
+            (when (get-in config [:models alias :dispatch])
+              (if (some #{alias} path)
+                (conj (vec (drop-while #(not= alias %) path)) alias)
+                (some #(walk % (conj path alias)) (router-edges config alias)))))]
+    (walk start [])))
+
+(defn- concrete-end? [config alias visited]
+  (cond
+    (contains? visited alias) false
+    (nil? (get-in config [:models alias :dispatch])) (boolean (get-in config [:models alias :provider]))
+    :else (some #(concrete-end? config % (conj visited alias)) (router-edges config alias))))
+
+(defn- concrete-model-errors [config]
+  (mapcat (fn [[alias model]]
+            (when (and (not (:dispatch model)) (or (:provider model) (:model model)))
+              (for [field [:provider :model] :when (nil? (get model field))]
+                {:key (str "models." (->id alias) "." (name field))
+                 :value "is required"})))
+          (:models config)))
+
+(defn- router-errors [config known]
+  (mapcat (fn [[alias model]]
+            (let [alias (->id alias)
+                  dispatch (:dispatch model)
+                  prefix (str "models." alias)]
+              (when dispatch
+                (concat
+                  (when (:provider model) [{:key (str prefix ".provider") :value "a router has no provider"}])
+                  (when (:model model) [{:key (str prefix ".model") :value "a router has no model"}])
+                  (when-not (contains? known (->id (:dispatcher dispatch)))
+                    [{:key (str prefix ".dispatch.dispatcher") :value "references undefined model"}])
+                  (candidate-errors (str prefix ".dispatch") (:candidates dispatch) known)
+                  (when-let [cycle (router-cycle config alias)]
+                    [{:key (str prefix ".dispatch")
+                      :value (str "router loop: " (str/join " → " cycle))}])
+                  (when (and (nil? (router-cycle config alias))
+                             (not (concrete-end? config alias #{})))
+                    [{:key (str prefix ".dispatch") :value "router chain has no concrete model"}])))))
+          (:models config)))
+
+(defn- router-account-warnings [config]
+  (for [[alias model] (:models config)
+        :let [dispatch (:dispatch model)
+              dispatcher (->id (:dispatcher dispatch))
+              dispatcher-provider (get-in config [:models dispatcher :provider])
+              candidates ((requiring-resolve 'isaac.agent.bridge.dispatch/resolve-candidates)
+                          config (:candidates dispatch))]
+        :when (and dispatch dispatcher-provider
+                   (some (fn [candidate]
+                           (let [provider (get-in config [:models candidate :provider])]
+                             (and provider (not= provider dispatcher-provider))))
+                         candidates))]
+    {:key (str "models." (->id alias) ".dispatch")
+     :value "dispatcher and candidates use different provider accounts"}))
+
 (defn check-crew-model-aliases
   "Accept a crew (or defaults) model that matches either a registered model id
    or another model's :model provider string. Reject true ghosts."
@@ -202,12 +266,18 @@
     {:errors   (vec (concat
                       (undefined-model-errors "crew" (:crew config) known)
                       (dispatch-model-errors config known)
+                      (router-errors config known)
+                      (concrete-model-errors config)
                       (when-let [defaults-model (defaults/model-id config)]
                         (when-not (contains? known (->id defaults-model))
                           [{:key       "defaults.crew.model"
                             :value     "references undefined model"
                             :bad-value (->id defaults-model)}]))))
-     :warnings (vec (dispatch-tag-warnings config))}))
+     :warnings (vec (concat (router-account-warnings config)
+                            (dispatch-tag-warnings config)
+                            (for [[crew-id {:keys [dispatch]}] (:crew config) :when dispatch]
+                              {:key (str "crew." (->id crew-id) ".dispatch")
+                               :value "crew :dispatch is deprecated; migrate to :model :<router>"})))}))
 
 (defn check-crew-broad-directories
   [{:keys [config root]}]

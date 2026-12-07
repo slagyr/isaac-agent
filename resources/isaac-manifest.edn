@@ -758,7 +758,14 @@
     {:name :model,
      :type :map,
      :schema
-     {:description {:type :string :description "One-line model summary for dispatch"}
+     {:dispatch {:type :map
+                 :description "Router dispatcher and candidates"
+                 :schema {:dispatcher {:type :id}
+                          :ack {:type :boolean}
+                          :ack-delay-ms {:type :int}
+                          :candidates {:type :ignore}
+                          :timeout-ms {:type :int :validations [:positive?]}}}
+      :description {:type :string :description "One-line model summary for dispatch"}
       :tags {:type :ignore :set-type? true :validations [:keyword-set?]
              :description "Model routing capabilities"}
       :effort
@@ -788,8 +795,7 @@
       {:type :id,
        :description "Provider alias",
        :validations
-       [[:registered-in? :isaac.agent/provider [:providers]]],
-       :required true},
+       [[:registered-in? :isaac.agent/provider [:providers]]]},
       :context-window
       {:type :int, :description "Context window size in tokens"},
       :vision
@@ -828,8 +834,7 @@
          [[:percentage? "e.g. 0.8 for 80% of context-window"]]}}},
       :model
       {:type :string,
-       :description "Provider-specific model name or id",
-       :required true}}}}},
+       :description "Provider-specific model name or id"}}}}},
   :command-paths
   {:schema
    {:type :seq,

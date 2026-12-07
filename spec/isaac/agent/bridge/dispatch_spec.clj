@@ -213,3 +213,40 @@
                   isaac.agent.session.store.spi/get-transcript
                   (fn [& _] [{:message {:role "assistant" :model "scholar-wire"}}])]
       (should= "sprint" (#'sut/previous-model {:session-key "harbor" :config route-config})))))
+
+(describe "router chain safety"
+  (it "logs a loop and leaves the crew's concrete default when a bad snapshot loops"
+    (let [cfg {:crew {"cordelia" {:model "sprint"}}
+               :models {"sprint" {:model "sprint-wire" :provider "grover"}
+                        "auto" {:dispatch {:dispatcher "sprint" :candidates ["auto"]}}}}]
+      (log/capture-logs
+        (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                      (fn [& _] {:provider (responses/make "chatgpt" {}) :model "sprint-wire"})
+                      api/chat (fn [& _] {:content "{\"target\":{\"model\":\"auto\"}}"})]
+          (let [result (route-with {:config cfg :model-override "auto"})]
+            (should= :loop (get-in result [:dispatch-result :fallback]))
+            (should= nil (:model-ref result))
+            (should (some #(and (= :dispatch/loop (:event %)) (= :error (:level %)))
+                          @log/captured-logs)))))))
+)
+
+(describe "router dispatcher chains"
+  (it "routes a dispatcher alias through its own router before classifying"
+    (let [seen (atom [])
+          cfg {:crew {"cordelia" {:model "desk"}}
+               :models {"desk" {:dispatch {:dispatcher "chooser" :candidates ["scholar"]}}
+                        "chooser" {:dispatch {:dispatcher "quick" :candidates ["quick"]}}
+                        "quick" {:model "quick-wire" :provider "grover"}
+                        "scholar" {:model "scholar-wire" :provider "grover"}}}]
+      (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                    (fn [_ _ {:keys [model-override]}]
+                      {:provider (responses/make "chatgpt" {}) :model model-override})
+                    api/chat (fn [_ prompt]
+                               (swap! seen conj (:model prompt))
+                               {:content (if (= 1 (count @seen))
+                                           "{\"target\":{\"model\":\"quick\"}}"
+                                           "{\"target\":{\"model\":\"scholar\"}}")})]
+        (let [result (route-with {:config cfg})]
+          (should= ["quick" "quick"] @seen)
+          (should= "scholar" (:model-ref result))))))
+  )

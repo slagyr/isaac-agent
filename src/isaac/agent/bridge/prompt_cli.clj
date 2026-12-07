@@ -299,7 +299,9 @@
                                                 (:key opts) (assoc :key (:key opts)))))
               result (when-not (or (:queue opts) (:already-accepted? accepted))
                        (bridge/dispatch!
-                       (assoc (charge/build (cond-> {:session-key           session-key
+                       (assoc ((if (get-in cfg [:models (or (:with-model override) (:model opts)) :dispatch])
+                                 identity charge/build)
+                               (cond-> {:session-key           session-key
                                                      :input                 (:message opts)
                                                      :config                cfg
                                                      :crew                  (or (:with-crew override) (:crew session))

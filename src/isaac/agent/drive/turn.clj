@@ -1472,7 +1472,9 @@
                                        (dissoc :model-id))]
                         (when-let [ss (or (:session-store charge) (store/registered-store))]
                           (when (store/get-session ss session-key)
-                            (store/update-session! ss session-key {:last-turn-model (:model result)})))
+                            (store/update-session! ss session-key
+                                                   {:last-turn-model (:model result)
+                                                    :last-dispatch-path (get-in result [:dispatch :path])})))
                         (-> (finish-turn! ch session-key result observers (:origin charge) request-id
                                           (:session-observers charge) (:config charge))
                             (as-> finished (continuation/maybe-continue! charge ctx ch session-key finished)))))]

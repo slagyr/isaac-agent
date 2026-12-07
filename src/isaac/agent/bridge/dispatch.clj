@@ -70,9 +70,9 @@
 (def ^:private ACK-INSTRUCTION
   " Answer in JSON with \"ack\": one short line in the crew voice acknowledging what the user asked and what the crew is about to do. Do not mention models, routing, switching or the dispatcher. If no candidates, answer with only ack.")
 
-(defn- select-model [request dispatch candidates]
+(defn- select-model [request dispatch candidates dispatcher-model]
   (let [ctx (resolve/resolve-crew-context (:config request) (:crew request)
-                                           {:model-override (id (:dispatcher dispatch))})
+                                           {:model-override dispatcher-model})
         provider (turn-request/augment-provider (or (nexus/get :root) (get-in request [:config :root]))
                                                 (:provider ctx) (:session-key request) (:context-window ctx)
                                                 (select-keys (or (:model-cfg ctx) {})
@@ -105,6 +105,63 @@
            :else [])
          sort vec)))
 
+(defn- router-spec [cfg alias]
+  (or (get-in cfg [:models alias :dispatch])
+      (get-in cfg [:models (keyword alias) :dispatch])))
+
+(defn- resolve-router [request alias path ack?]
+  (let [cfg (:config request)]
+    (if (some #{alias} path)
+      (do (log/error :dispatch/loop :path (conj path alias))
+          {:fallback :loop :path (conj path alias)})
+      (if-let [dispatch (router-spec cfg alias)]
+        (let [path (conj path alias)
+              dispatcher (id (:dispatcher dispatch))
+              resolved-dispatcher (resolve-router request dispatcher path false)]
+          (if (:fallback resolved-dispatcher)
+            resolved-dispatcher
+            (let [candidates (resolve-candidates cfg (:candidates dispatch))
+                  answer (select-model request (assoc dispatch :ack (and ack? (:ack dispatch)))
+                                       candidates (:model resolved-dispatcher))]
+              (if (or (:fallback answer) (:error answer))
+                (assoc answer :path path)
+                (let [choice (if (:model answer)
+                               (resolve-router request (:model answer) path false)
+                               {:model nil :path path})]
+                  (cond-> (assoc choice :reason (:reason answer))
+                    (and ack? (:ack answer)) (assoc :ack (:ack answer)
+                                                   :ack-model dispatcher
+                                                   :ack-delay-ms (or (:ack-delay-ms dispatch) 1500))))))))
+        {:model alias :path (conj path alias)}))))
+
+(defn- route-router [request alias]
+  (let [start (System/nanoTime)
+        dispatch (router-spec (:config request) alias)
+        work (future (try (resolve-router request alias [] true)
+                          (catch Throwable e {:error (.getMessage e)})))
+        result (deref work (or (:timeout-ms dispatch) 3000) ::timeout)
+        key (:session-key request)
+        elapsed (long (/ (- (System/nanoTime) start) 1000000))
+        request (cond-> request (and (map? result) (:ack result))
+                  (assoc :dispatch-ack (:ack result) :dispatch-ack-model (:ack-model result)
+                         :dispatch-start-ns start :dispatch-ack-delay-ms (:ack-delay-ms result)))]
+    (cond
+      (= ::timeout result)
+      (do (future-cancel work) (log/warn :dispatch/fallback :session key :reason :timeout)
+          (assoc request :dispatch-result {:fallback :timeout}))
+      (:fallback result)
+      (do (log/warn :dispatch/fallback :session key :reason (:fallback result))
+          (assoc request :dispatch-result {:fallback (:fallback result)}))
+      (:error result)
+      (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result))
+          (assoc request :dispatch-result {:fallback :error}))
+      :else
+      (do (log/info :dispatch/routed :session key :model (:model result)
+                    :path (str/join " → " (:path result)) :reason (:reason result) :elapsed-ms elapsed)
+          (cond-> request (:model result)
+            (assoc :model-ref (:model result)
+                   :dispatch-result (select-keys result [:model :reason :path])))))))
+
 (defn route [request]
   (let [cfg (or (when (map? (:config request)) (:config request))
                 (some-> (:config request) deref)
@@ -113,10 +170,15 @@
         ss (session-store request)
         session (when (and ss (:session-key request)) (store/get-session ss (:session-key request)))
         crew (id (or (:crew request) (:crew session)))
+        alias (id (or (:model-ref request) (:model-override request) (:model request)
+                      (:model session) (get-in cfg [:crew crew :model])
+                      (get-in cfg [:defaults :crew :model])))
         dispatch (get-in cfg [:crew crew :dispatch])
         candidates (resolve-candidates cfg (:candidates dispatch))
         key (:session-key request)]
-    (if-not (and (or (seq candidates) (:ack dispatch)) (not (str/starts-with? (or (:input request) "") "/")))
+    (if (and (router-spec cfg alias) (not (str/starts-with? (or (:input request) "") "/")))
+      (route-router (assoc request :crew crew) alias)
+      (if-not (and (or (seq candidates) (:ack dispatch)) (not (str/starts-with? (or (:input request) "") "/")))
       (do (when (and (map? (:candidates dispatch)) (empty? candidates))
             (log/warn :dispatch/skipped :session key :reason :no-candidates))
           request)
@@ -129,7 +191,7 @@
 
         :else
         (let [start (System/nanoTime)
-              work (future (try (select-model (assoc request :crew crew) dispatch candidates)
+              work (future (try (select-model (assoc request :crew crew) dispatch candidates (id (:dispatcher dispatch)))
                                 (catch Throwable e {:error (.getMessage e)})))
               result (deref work (or (:timeout-ms dispatch) 3000) ::timeout)
               elapsed (long (/ (- (System/nanoTime) start) 1000000))
@@ -155,4 +217,4 @@
                             :reason (:reason result) :elapsed-ms elapsed))
                 (cond-> request
                   (:model result) (assoc :model-ref (:model result)
-                                         :dispatch-result (select-keys result [:model :reason]))))))))))
+                                         :dispatch-result (select-keys result [:model :reason])))))))))))

@@ -36,6 +36,7 @@
                  :model       {:alias    alias
                                :upstream (:model model-cfg)}
                  :provider    (or provider "")
+                 :dispatch    (when-let [path (:last-dispatch-path session)] {:path path})
                  :session     (:id session)
                 :cwd         (:cwd session)
                 :origin      (or (:origin session) {:kind "cli"})

@@ -315,6 +315,7 @@
                                               {:content "done"})]
           (let [dispatch-future (future (bridge/dispatch! {:charge/type    :charge
                                                            :session-key    "testuser"
+                                                           :root           *root*
                                                            :input          "hello"
                                                            :session-store  session-store
                                                            :comm           nil}))]
@@ -331,6 +332,7 @@
                                               {:content "should not run"})]
           (let [result (bridge/dispatch! {:charge/type    :charge
                                           :session-key    "testuser"
+                                          :root           *root*
                                           :input          "hello"
                                           :observers      [:foghorn]
                                           :session-store  (store/registered-store)
@@ -347,6 +349,7 @@
                                               {:content "should not run"})]
           (let [result (bridge/dispatch! {:charge/type    :charge
                                           :session-key    "testuser"
+                                          :root           *root*
                                           :input          "hello"
                                           :resource-pools     [:foghorn]
                                           :session-store  (store/registered-store)
@@ -384,6 +387,7 @@
                       bridge/clear-turn-marker! (fn [& _] (throw (Exception. "marker boom")))]
           (bridge/dispatch! {:charge/type    :charge
                              :session-key    "testuser"
+                             :root           *root*
                              :input          "hello"
                              :session-store  session-store
                              :comm           nil})

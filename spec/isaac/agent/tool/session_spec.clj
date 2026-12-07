@@ -5,6 +5,7 @@
     [isaac.foundation.marigold :as marigold]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.session.spec-helper :as store-helper]
+    [isaac.agent.session.store.spi :as store]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.session :as sut]
     [isaac.agent.tool.support :as support]
@@ -129,3 +130,21 @@
       (should-contain "1 of 2 messages; next offset 1" (:result result))
       (should-not-contain "secret" (:result result))
       (should-contain "assistant: two" (:result (sut/session-read-tool (assoc args "offset" 1)))))))
+
+(describe "router session info"
+  (around [example]
+    (store-helper/with-memory-store
+      (nexus/-with-nested-nexus {:root support/test-dir} (example))))
+  (it "reports the last routed path for a router crew"
+    (store-helper/create-session! support/test-dir "si-router" {:crew crew-name})
+    (let [cfg {:defaults {:frequencies {:crew crew-name}}
+               :crew {crew-name {:model "auto"}}
+               :models {"auto" {:dispatch {:dispatcher "grover" :candidates ["parrot"]}}
+                        "grover" {:model "echo" :provider "grover"}
+                        "parrot" {:model "squawk" :provider "grover"}}}
+          result (with-redefs [store/get-session (fn [& _] {:id "si-router" :crew crew-name
+                                                            :last-dispatch-path ["auto" "parrot"]})]
+                   (helper/with-config cfg (sut/session-info-tool {"session_key" "si-router"})))
+          data (json/parse-string (:result result) true)]
+      (should= ["auto" "parrot"] (get-in data [:dispatch :path]))
+      (should= "auto" (get-in data [:model :alias])))))

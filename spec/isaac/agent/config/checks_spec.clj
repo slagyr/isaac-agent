@@ -8,7 +8,7 @@
     [isaac.foundation.marigold :as marigold]
     [isaac.agent.marigold.agent :as marigold.agent]
     [isaac.foundation.nexus :as nexus]
-    [speclj.core :refer [describe context it should should=]]))
+    [speclj.core :refer [describe context it should should= should-throw]]))
 
 (describe "config checks"
 
@@ -305,10 +305,34 @@
               (should (seq hits))
               (should (re-find #":cycle \{:limit" (:value (first hits)))))))))))
 
+(describe "router config reload"
+  (it "keeps the previous snapshot when a retag creates a router loop"
+    (let [filesystem (fs/mem-fs)
+          root-path "/tmp/router-reload"]
+      (nexus/-with-nested-nexus {:fs filesystem :root root-path}
+        (marigold.agent/with-real-manifest
+          (marigold/write-config! {:defaults {:frequencies {:crew "main"} :crew {:model "quick"}}})
+          (marigold/write-provider! "grover" {})
+          (marigold/write-crew! "main" {:model "quick" :soul "You are Cordelia."})
+          (marigold/write-model! "quick" {:model "quick-wire" :provider "grover"})
+          (marigold/write-model! "personal" {:tags #{:quick}
+                                             :dispatch {:dispatcher "quick" :candidates {:tags [:personal]}}})
+          (let [original (loader/load-config! marigold/root filesystem "router reload spec")]
+            (marigold/write-model! "personal" {:tags #{:personal}
+                                               :dispatch {:dispatcher "quick" :candidates {:tags [:personal]}}})
+            (let [errors (:errors (loader/load-config-result {:root marigold/root :fs filesystem}))]
+              (should (some #(re-find #"router loop" (:value %)) errors)))
+            (should-throw clojure.lang.ExceptionInfo
+                          (loader/load-config! marigold/root filesystem "router reload spec"))
+            (should= original (loader/snapshot "router reload spec"))))))))
+
 (describe "dispatch candidate forms"
   (it "accepts all models"
-    (should= {:errors [] :warnings []}
-             (sut/check-crew-model-aliases {:config {:crew {"cordelia" {:dispatch {:candidates :all}}}}})))
+    (let [{:keys [errors warnings]} (sut/check-crew-model-aliases
+                                    {:config {:crew {"cordelia" {:dispatch {:candidates :all}}}}})]
+      (should= [] errors)
+      (should= "crew :dispatch is deprecated; migrate to :model :<router>"
+               (:value (first warnings)))))
   (it "warns when no configured model carries a requested tag"
     (let [{:keys [errors warnings]} (sut/check-crew-model-aliases
                                       {:config {:crew {"cordelia" {:dispatch {:candidates {:tags [:deep]}}}}
@@ -324,3 +348,19 @@
                              {:config {:crew {"cordelia" {:dispatch {:candidates :unknown}}}}})]
       (should= "crew.cordelia.dispatch.candidates" (:key (first errors)))
       (should (re-find #"vector.*\{:tags.*:all" (:value (first errors)))))))
+
+(describe "router validation completeness"
+  (it "warns when dispatcher and candidates use different provider accounts"
+    (let [cfg {:models {"quick" {:model "haiku" :provider "personal"}
+                        "scholar" {:model "opus" :provider "work"}
+                        "auto" {:dispatch {:dispatcher "quick" :candidates ["scholar"]}}}}
+          warnings (:warnings (sut/check-crew-model-aliases {:config cfg}))]
+      (should (some #(and (= "models.auto.dispatch" (:key %))
+                         (re-find #"different provider accounts" (:value %))) warnings))))
+  (it "rejects a router with no path to a concrete model"
+    (let [cfg {:models {"auto" {:dispatch {:dispatcher "empty" :candidates ["empty"]}}
+                        "empty" {:dispatch {:dispatcher "ghost" :candidates []}}}}
+          errors (:errors (sut/check-crew-model-aliases {:config cfg}))]
+      (should (some #(and (= "models.auto.dispatch" (:key %))
+                         (= "router chain has no concrete model" (:value %))) errors))))
+  )

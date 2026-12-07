@@ -76,9 +76,36 @@ or `isaac config set`/`unset` like any other.
   the session's working directory; it grants no filesystem access by
   itself. See Tools and directories.
 
-## Dispatch
+## Model aliases: concrete and routers
 
-Opt a crew into per-turn model routing with `crew.<id>.dispatch`:
+A model alias is either **concrete** (`:provider` and `:model`) or a **router**
+(`:dispatch`, with neither `:provider` nor `:model`). Name either kind wherever
+`:model` or `:with-model` is accepted: crew, channel, hook, cron, session
+`/model`, ACP, or a request override. A concrete selection stays pinned;
+a router dispatches each turn. For example:
+
+```edn
+;; config/models/personal.edn
+{:description "Personal account" :dispatch {:dispatcher :grok-4-20-fast
+                                              :candidates {:tags [:personal]}
+                                              :ack true}}
+;; config/models/work.edn
+{:description "Work account" :dispatch {:dispatcher :tono-haiku
+                                          :candidates {:tags [:work]}
+                                          :ack true}}
+;; config/crew/cordelia.edn
+{:model :work}
+```
+
+A router can select another router (and its dispatcher can also be a router).
+Only the outermost router acknowledges; its timeout covers the whole chain.
+`:dispatch/routed` includes the full `:path` to the concrete model. Config
+validation rejects loops, including tag selections matching the router itself,
+and prints the cycle (`router loop: personal → quick → personal`). Retagging
+models is validated on hot reload too. Crew `:dispatch` remains supported for
+one release, with a deprecation warning directing migration to `:model :<router>`.
+
+Legacy crew `:dispatch` configuration:
 
 ```edn
 {:dispatcher "quick" :candidates ["sprint" "scholar"] :timeout-ms 3000}
@@ -111,9 +138,7 @@ provider model string.
 An unreadable answer (`:unreadable`), non-candidate choice (`:ineligible`),
 provider failure (`:error`), or timeout (`:timeout`) falls back to the crew's
 normal model. Timeout defaults to 3000 ms and abandons the outstanding call.
-An explicit session `/model` choice skips dispatch (`:session-model`); a
-charge's model pin, `--with-model`, or cron `:with-model` also skips it
-(`:explicit-model`). Crews without `:dispatch` make no dispatcher call.
+A concrete session `/model` choice or concrete `--with-model` selection skips legacy crew dispatch; a router selection dispatches every turn. Crews without routing make no dispatcher call.
 Watch `:dispatch/routed` (info: session, model, reason, elapsed-ms),
 `:dispatch/skipped` (info: session, reason), and `:dispatch/fallback`
 (warn: session, reason; includes model for ineligible answers and error for

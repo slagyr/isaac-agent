@@ -1,4 +1,3 @@
-@wip
 Feature: A router is a model alias
   A model alias with :dispatch and no :provider is a router. Wherever a
   model is named (a crew's :model, a session's /model, a --with-model

@@ -1,4 +1,3 @@
-@wip
 Feature: Routers may chain but never loop
   A router (a model alias with :dispatch) points at its :dispatcher and at
   each of its candidates. Chains of routers are allowed. A config in which
