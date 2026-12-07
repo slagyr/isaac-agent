@@ -40,9 +40,10 @@ Feature: The dispatcher acknowledges a turn right away
       | messages[-1].role    | user                  |
       | messages[-1].content | Check the beacon logs |
     And session "harbor" has transcript matching:
-      | type    | message.role | message.content                     |
-      | message | user         | Check the beacon logs               |
-      | message | assistant    | The beacon has been lit since dusk. |
+      | type    | message.role | message.content                     | text                             |
+      | message | user         | Check the beacon logs               |                                  |
+      | ack     |              |                                     | On it, checking the beacon logs. |
+      | message | assistant    | The beacon has been lit since dusk. |                                  |
     And the log has entries matching:
       | level | event         | session | text                             |
       | :info | :dispatch/ack | harbor  | On it, checking the beacon logs. |
