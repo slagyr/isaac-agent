@@ -46,6 +46,10 @@
             :observers         {:type :ignore :description "Submitted per-turn observer refs (name or [name params])"}
             :resource-pools        {:type :ignore :description "Submitted per-turn resource-pool refs (name or [name params])"}
             :cycle             {:type :ignore :description "Optional per-charge :cycle map overlay (limit, checkpoint-every, prompts)"}
+            :dispatch-ack      {:type :string :description "Acknowledgement delivered to comm, not crew"}
+            :dispatch-ack-model {:type :string :description "Configured dispatcher model id on the ack entry"}
+            :dispatch-start-ns {:type :long :description "Start of dispatcher request"}
+            :dispatch-ack-delay-ms {:type :long :description "Delay before sending the ack"}
             :charge/type       {:type :keyword :description "Charge type marker (:charge)"}
             :charge/unresolved {:type :boolean :description "True when crew/model could not be resolved"}
             :charge/reason     {:type :keyword :description "Reason for unresolved charge"}}})
@@ -138,7 +142,7 @@
    model) returns a charge marked :charge/unresolved with a :charge/reason
    keyword."
   [{:keys [session-key input comm crew config model model-ref model-override model-cfg effort
-           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error dispatch-result dispatch-ack dispatch-start-ns dispatch-ack-delay-ms
+           provider provider-cfg context-window soul soul-prepend preamble guidance origin from turn-id key coalesce-key observers session-observers resource-pools cycle dispatch-error dispatch-result dispatch-ack dispatch-ack-model dispatch-start-ns dispatch-ack-delay-ms
            context-mode-override session-store] :as request}]
   (let [config*         (or (when (map? config) config) (loader/snapshot "charge build fallback — no :config passed (entry seed)") {})
         ss*             (or session-store (store/registered-store))
@@ -184,6 +188,7 @@
                                 (some? cycle) (assoc :cycle cycle)
                                 dispatch-result (assoc :dispatch-result dispatch-result)
                                 dispatch-ack (assoc :dispatch-ack dispatch-ack
+                                                    :dispatch-ack-model dispatch-ack-model
                                                     :dispatch-start-ns dispatch-start-ns
                                                     :dispatch-ack-delay-ms dispatch-ack-delay-ms)
                                 context-mode-override (assoc :context-mode-override context-mode-override))]

@@ -168,6 +168,8 @@
     (c/update-session! update-sidecar-entry! normalize-timestamp root name updates fs))
   (append-message! [_ name message]
     (c/append-message! get-session update-sidecar-entry! now-iso root name message fs))
+  (append-ack! [_ name ack]
+    (c/append-ack! get-session update-sidecar-entry! now-iso root name ack fs))
   (append-error! [_ name error]
     (c/append-error! get-session update-sidecar-entry! now-iso root name error fs))
   (append-compaction! [_ name compaction]

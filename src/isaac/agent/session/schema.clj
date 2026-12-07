@@ -39,6 +39,17 @@
             :guild-id   (immutable {:type :string})
             :name       (immutable {:type :string})}})
 
+(def AckEntry
+  "Display-only transcript entry; prompt and compaction consumers ignore it."
+  {:name :session-ack-entry
+   :type :map
+   :schema {:type (schema/kind "ack")
+            :id {:type :string :required? true}
+            :parentId {:type :string}
+            :timestamp {:type :string :required? true}
+            :text {:type :string :required? true}
+            :model {:type :string}}})
+
 (def CompactionState
   {:name   :session-compaction-state
    :type   :map

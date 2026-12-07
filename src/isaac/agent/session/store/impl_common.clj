@@ -1146,6 +1146,17 @@
                      fs)
     transcript-entry))
 
+(defn append-ack! [get-session-fn update-entry-fn now-fn root identifier {:keys [text model]} fs]
+  (let [entry     (get-session-fn root identifier fs)
+        id        (:id entry)
+        parent-id (:id (last-transcript-entry fs (nested-or-flat-current root id fs)))
+        now       (now-fn)
+        ack       {:type "ack" :id (new-id) :parentId parent-id :timestamp now
+                   :text text :model model}]
+    (append-entry! root id ack fs)
+    (update-entry-fn root identifier #(assoc % :updated-at now) fs)
+    ack))
+
 (defn append-error! [get-session-fn update-entry-fn now-fn root identifier error-entry fs]
   (let [entry            (get-session-fn root identifier fs)
         id               (:id entry)

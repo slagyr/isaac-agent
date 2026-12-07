@@ -23,7 +23,6 @@ Feature: The dispatcher acknowledges a turn right away
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: the ack reaches the comm before the reply
     Given the following model responses are queued:
       | type | content                                          | model      |
@@ -49,7 +48,6 @@ Feature: The dispatcher acknowledges a turn right away
       | level | event         | session | text                             |
       | :info | :dispatch/ack | harbor  | On it, checking the beacon logs. |
 
-  @wip
   Scenario: the ack is saved with the session but never sent to the crew
     Given the following model responses are queued:
       | type | content                                     | model      |

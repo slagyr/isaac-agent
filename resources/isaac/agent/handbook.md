@@ -126,8 +126,12 @@ writes the ack; the turn stays on the crew's model. An ack reaches the turn's
 comm via `on-bulletin` as `{:kind :dispatch/ack :text "…"}` after
 `:ack-delay-ms` (default 1500 ms) measured from dispatch start, unless the reply
 arrives first. It is logged as `:dispatch/ack` (info: session, text). Neither
-the dispatcher response nor its ack enters the session transcript or the main
-model's messages. No bulletin is sent when the dispatcher omits the ack.
+the dispatcher response nor its ack enters the main model's messages. Delivered
+acks are saved with the session as `ack` transcript entries (with the dispatcher's
+model), after the user's message and before the crew's first reply; they are
+never sent to the crew or included in token estimates or compaction summaries.
+An ack suppressed by a reply before the delay is not saved. No bulletin is sent
+when the dispatcher omits the ack.
 
 ## Prompt headers: troubleshooting
 

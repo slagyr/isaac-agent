@@ -25,6 +25,7 @@
     [isaac.agent.marigold.agent :as marigold.agent]
     [isaac.agent.session.context :as session-ctx]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.memory :as memory-store]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.system-sections :as system-sections]
     [isaac.foundation.nexus :as nexus]
@@ -45,6 +46,35 @@
     ["lens__catalog" "lens__read"]))
 
 (describe "dispatch acknowledgement timing"
+  (it "saves the delivered acknowledgement after the user's message with the dispatcher model"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+    (let [events (atom [])
+          ss (memory-store/create-store)
+          _ (store/open-session! ss "ack-harbor" {:crew "cordelia"})
+          _ (store/append-message! ss "ack-harbor" {:role "user" :content "Check the beacon"})
+          control (#'sut/dispatch-ack! {:dispatch-ack "Checking the beacon"
+                                        :dispatch-ack-model "quick"
+                                        :input-persisted? true
+                                        :session-store ss
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 0}
+                                       (memory-comm/channel events) "ack-harbor")]
+      (deref (:pending control) 1000 nil)
+      (should= ["session" "message" "ack"] (mapv :type (store/get-transcript ss "ack-harbor")))
+      (should= {:type "ack" :text "Checking the beacon" :model "quick"}
+               (select-keys (last (store/get-transcript ss "ack-harbor")) [:type :text :model]))
+      (should= 1 (count @events)))))
+  (it "does not save an acknowledgement when the reply beats its delay"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+    (let [ss (memory-store/create-store)
+          _ (store/open-session! ss "late-ack" {:crew "cordelia"})
+          control (#'sut/dispatch-ack! {:dispatch-ack "Too late"
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 10000
+                                        :session-store ss}
+                                       (memory-comm/channel (atom [])) "late-ack")]
+      ((:cancel! control))
+      (should= ["session"] (mapv :type (store/get-transcript ss "late-ack"))))))
   (it "cancels the bulletin when a reply beats the delay"
     (let [events (atom [])
           comm (memory-comm/channel events)

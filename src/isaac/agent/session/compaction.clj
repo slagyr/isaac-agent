@@ -30,7 +30,7 @@
   (session-ctx/resolve-compaction-config {} session-entry {:crew-cfg {} :model-cfg {} :provider-cfg {}} context-window))
 
 (defn- tally-history-entries [transcript]
-  (remove #(= "session" (:type %)) (or transcript [])))
+  (remove #(contains? #{"session" "ack"} (:type %)) (or transcript [])))
 
 (defn- assistant-output? [entry]
   (= "assistant" (get-in entry [:message :role])))

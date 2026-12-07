@@ -23,6 +23,7 @@
   (chronicle-transcript [this name])
   (update-session! [this name updates])
   (append-message! [this name message])
+  (append-ack! [this name ack])
   (append-error! [this name error])
   (append-compaction! [this name compaction])
   (append-reckoning! [this name reckoning])

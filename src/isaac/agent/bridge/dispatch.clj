@@ -134,7 +134,7 @@
               result (deref work (or (:timeout-ms dispatch) 3000) ::timeout)
               elapsed (long (/ (- (System/nanoTime) start) 1000000))
               request (cond-> request (:ack result)
-                        (assoc :dispatch-ack (:ack result) :dispatch-start-ns start
+                        (assoc :dispatch-ack (:ack result) :dispatch-ack-model (id (:dispatcher dispatch)) :dispatch-start-ns start
                                :dispatch-ack-delay-ms (or (:ack-delay-ms dispatch) 1500)))]
           (cond
             (= ::timeout result)

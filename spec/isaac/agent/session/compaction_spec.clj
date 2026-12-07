@@ -119,6 +119,9 @@
                                   nil))))
 
   (describe "context-gauge"
+    (it "ignores stored acknowledgements even when they carry text and a token stamp"
+      (should= 4 (sut/context-gauge {} [{:id "a1" :type "ack" :text "Never prompt this" :tokens 40}
+                                        {:id "u1" :type "message" :message {:role "user"} :tokens 4}])))
     (it "is last prompt plus last output plus stamped entries after the tally cursor"
       (should= 360 (sut/context-gauge {:last-input-tokens  300
                                        :last-output-tokens 40

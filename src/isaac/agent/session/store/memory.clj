@@ -332,6 +332,19 @@
                                 :id             id})))
       entry))
 
+  (append-ack! [_ name {:keys [text model]}]
+    (let [id         (c/session-id name)
+          transcript (get-in @state [:transcripts id] [])
+          now        (now-iso)
+          entry      {:type "ack" :id (c/new-id) :parentId (c/last-entry-id transcript)
+                      :timestamp now :text text :model model}]
+      (swap! state (fn [s]
+                     (-> s
+                         (update-in [:transcripts id] (fnil conj []) entry)
+                         (assoc-in [:sessions id :updated-at] now))))
+      (when root (append-transcript-line! root id entry))
+      entry))
+
   (append-error! [_ name error-entry]
     (let [id        (c/session-id name)
           transcript (get-in @state [:transcripts id] [])

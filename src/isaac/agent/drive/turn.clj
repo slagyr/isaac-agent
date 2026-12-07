@@ -129,7 +129,13 @@
         ss)))
 
 (defn- append-message! [ctx session-key message]
+  (when (= "assistant" (:role message))
+    (when-let [before-assistant! (some-> ctx :dispatch-ack-control deref :before-assistant!)]
+      (before-assistant!)))
   (let [result (with-transcript-lock session-key #(store/append-message! (session-store ctx) session-key message))]
+    (when (= "user" (:role message))
+      (when-let [written (get-in ctx [:charge :ack-user-written])]
+        (deliver written true)))
     (session-observer/publish! session-key (:session-observers (:charge ctx))
                                {:event :message-appended :role (:role message) :config (get-in ctx [:charge :config])})
     result))
@@ -1419,17 +1425,29 @@
 
 (defn- dispatch-ack! [charge ch session-key]
   (when-let [text (:dispatch-ack charge)]
-    (let [lock (Object.)
-          replied? (atom false)
+    (let [lock         (Object.)
+          replied?     (atom false)
+          delivered?   (atom false)
+          user-written (or (:ack-user-written charge) (doto (promise) (deliver true)))
           remaining-ms (max 0 (- (:dispatch-ack-delay-ms charge)
                                  (long (/ (- (System/nanoTime) (:dispatch-start-ns charge)) 1000000))))
-          pending (future
-                    (when (pos? remaining-ms) (Thread/sleep remaining-ms))
-                    (locking lock
-                      (when-not @replied?
-                        (comm/on-bulletin ch session-key {:kind :dispatch/ack :text text})
-                        (log/info :dispatch/ack :session session-key :text text))))]
-      {:cancel! (fn [] (locking lock (reset! replied? true)) (future-cancel pending))})))
+          pending      (future
+                         (when (pos? remaining-ms) (Thread/sleep remaining-ms))
+                         (when (locking lock
+                                 (when-not @replied?
+                                   (comm/on-bulletin ch session-key {:kind :dispatch/ack :text text})
+                                   (log/info :dispatch/ack :session session-key :text text)
+                                   (reset! delivered? true)
+                                   true))
+                           (when-let [ss (or (:session-store charge) (store/registered-store))]
+                             @user-written
+                             (store/append-ack! ss session-key
+                                                {:text text :model (:dispatch-ack-model charge)}))))]
+      {:pending pending
+       :before-assistant! (fn []
+                            (let [delivered (locking lock (reset! replied? true) @delivered?)]
+                              (if delivered @pending (future-cancel pending))))
+       :cancel! (fn [] (locking lock (reset! replied? true)) (future-cancel pending))})))
 
 (defn run-turn!
   "Drives a single turn from a resolved charge. The bridge rejects unresolved
@@ -1440,6 +1458,9 @@
         turn-id     (bridge/begin-turn! session-key)
         request-id  (or (:turn-id charge) (str (java.util.UUID/randomUUID)))
         ack-control (atom nil)
+        ack-user-written (when (:dispatch-ack charge) (promise))
+        _           (when (and ack-user-written (:input-persisted? charge)) (deliver ack-user-written true))
+        charge      (cond-> charge ack-user-written (assoc :ack-user-written ack-user-written))
         ctx         (assoc (turn-request/build-turn charge) :dispatch-ack-control ack-control)
         ch          (or (:comm charge) null-comm/channel)
         observers   (observer/for-turn (:observers charge))
