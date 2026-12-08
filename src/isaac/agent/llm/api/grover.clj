@@ -60,6 +60,7 @@
   (reset! wire-stop-reason* reason))
 
 (defn enable-delay! []
+  (reset! delay-started* (promise))
   (reset! delay-enabled* true))
 
 (defn disable-delay! []
@@ -114,7 +115,7 @@
 
 (defn- maybe-delay! [session-key]
   (when @delay-enabled*
-    (let [started  (promise)
+    (let [started  (or @delay-started* (promise))
           release  (promise)
           complete (promise)]
       (reset! delay-started* started)

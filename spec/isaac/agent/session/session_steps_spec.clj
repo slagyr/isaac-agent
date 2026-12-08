@@ -98,6 +98,30 @@
               (deliver admit true)
               (deref send 1000 nil)))))))
 
+  (it "waits for the first delayed response to start before allowing later sends"
+    (sut/default-grover-setup)
+    (sut/sessions-exist {:headers ["name"] :rows [["dm"]]})
+    (sut/llm-response-delayed 2)
+    (let [entered   (promise)
+          proceed   (promise)
+          real-chat grover/chat]
+      (with-redefs [grover/chat (fn [& args]
+                                 (deliver entered true)
+                                 @proceed
+                                 (apply real-chat args))]
+        (let [send (future (sut/user-sends-on-session-without-waiting "one" "dm"))]
+          (try
+            (should= true (deref entered 2000 ::timeout))
+            (should= ::timeout (deref send 200 ::timeout))
+            (deliver proceed true)
+            (should (not= ::timeout (deref send 3000 ::timeout)))
+            (should-not (realized? (g/get :turn-future)))
+            (finally
+              (deliver proceed true)
+              (grover/release-delay!)
+              (deref send 2000 ::timeout)
+              (sut/-drain-parked-turn!)))))))
+
   (it "a later send does not wait for the running turn's delayed response"
     (sut/default-grover-setup)
     (sut/sessions-exist {:headers ["name"] :rows [["dm"]]})
