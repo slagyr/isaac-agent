@@ -121,6 +121,23 @@ skips dispatch with `:dispatch/skipped` (warn, `:no-candidates`); with `:ack tru
 the acknowledgement still runs. Each model can have a one-line `:description`
 and keyword-set `:tags`, such as `#{:quick :coding}`.
 
+A System One dispatcher is a decision-only model: mark the **model** (not the
+provider) with `:api :system-one`. For example, `config/models/augur.edn` can
+contain `{:model "augur-1" :provider :oracle :api :system-one}`, and a router
+can use `{:dispatcher :augur :candidates [:sprint :scholar] :min-probability 0.4}`.
+Isaac POSTs `{model, state, questions}` to the provider's `/v1/systemone`,
+with a bearer token when configured. The state contains the recent conversation
+and latest request; typed choice questions ask for a route from candidate ids
+(with their descriptions) and whether the user requested one by name. Yes/no
+guards ask whether tools or approval are involved. A confident requested model
+wins over the route; a route below `:min-probability` (default 0.4) falls back
+to the crew model with `:low-confidence`. A `:no-tools` candidate is passed over
+when a guard exceeds 0.5. Decision-only models cannot serve turns or be routing
+candidates. Neither chat nor System One dispatch writes a session or transcript
+entry; the dispatch answer and winning probability appear on the routed/fallback
+log. With `:ack true`, a System One dispatcher emits the standard
+`Handing this to <model id>.` acknowledgement, never model-generated prose.
+
 The built-in prompt lists candidates by id, description, and tags, the previous
 turn's model (a hint only), the last four user/assistant messages (oldest first,
 clipped to 500 characters each), and the latest request. Acks and tool entries

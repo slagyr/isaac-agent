@@ -14,6 +14,8 @@
 ;; region ----- Response Queue -----
 
 (defonce ^:private queue (atom []))
+(defonce ^:private system-one-answers* (atom nil))
+(defn queue-system-one! [answers] (reset! system-one-answers* answers))
 (defonce ^:private next-responses-stream* (atom nil))
 (defonce ^:private delay-enabled* (atom false))
 (defonce ^:private next-reply-ms* (atom nil))
@@ -376,6 +378,7 @@
   [provider url headers body]
   (capture-provider-request! provider url headers body)
   (cond
+    (str/ends-with? url "/v1/systemone") {:answers (or (first (swap-vals! system-one-answers* (constantly nil))) {})}
     (str/ends-with? url "/api/embed") (ollama-embed-json body)
     (str/ends-with? url "/embeddings") (embeddings-json body)
     :else

@@ -7,6 +7,7 @@
     [isaac.agent.config.resolve :as resolve]
     [isaac.agent.drive.request :as turn-request]
     [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.llm.http :as llm-http]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.session.transcript :as transcript]
     [isaac.foundation.config.loader :as loader]
@@ -109,27 +110,72 @@
                 "{\"model\": \"<candidate id>\"}")))
        (when (:ack dispatch) ACK-INSTRUCTION)))
 
+(defn- question-set [request dispatch candidates]
+  {:route {:type "choice" :instructions (str "Choose the model best suited to this request. " (:guidance dispatch))
+           :criteria (into {} (map (fn [candidate]
+                                     [(keyword candidate) (or (get-in request [:config :models candidate :description]) "")]) candidates))}
+   :requested {:type "choice" :instructions "Did the user tell the assistant to use this model for this turn?"
+               :criteria (assoc (zipmap (map keyword candidates) (repeat "Explicitly requested for this turn")) :none "No model requested")}
+   :needs-tools {:type "yes-no" :instructions "Does this request need tools?"}
+   :go-ahead {:type "yes-no" :instructions "Does this request approve previously proposed work?"}})
+
+(defn- system-one-answer [request dispatch candidates ctx]
+  (let [cfg (:provider-cfg ctx)
+        key (or (:api-key cfg) (:key cfg))
+        response (llm-http/post-json! (str (str/replace (or (:base-url cfg) "http://localhost:11434") #"/$" "") "/v1/systemone")
+                                      (cond-> {"content-type" "application/json"} key (assoc "Authorization" (str "Bearer " key)))
+                                      {:model (:model ctx)
+                                       :state {:conversation (conversation request) :latest_request (:input request)}
+                                       :questions (question-set request dispatch candidates)}
+                                      (cond-> (select-keys cfg [:simulate-provider :timeout])
+                                        (= "grover" (some-> ctx :model-cfg :provider name)) (assoc :simulate-provider "grover")))
+        answers (:answers response)
+        choice (fn [q] (let [answer (get answers q)]
+                         (when (and (map? answer) (number? (:probability answer))) answer)))
+        threshold (or (:min-probability dispatch) 0.4)
+        requested (choice :requested)
+        route (choice :route)
+        winner (if (and requested (not= "none" (:choice requested))
+                        (>= (:probability requested) threshold)) requested route)
+        selected (:choice winner)
+        guarded? (some #(let [guard (choice %)]
+                          (and (#{"yes" :yes true} (:choice guard)) (> (:probability guard) 0.5)))
+                       [:needs-tools :go-ahead])]
+    (cond
+      (:error response) {:error (:error response)}
+      (and winner (>= (:probability winner) threshold) (contains? (set candidates) selected)
+           (not (and guarded? (contains? (set (get-in request [:config :models selected :tags])) :no-tools))))
+      {:model selected :probability (:probability winner) :answer answers
+       :ack (when (:ack dispatch) (str "Handing this to " selected "."))}
+      :else {:fallback :low-confidence :answer answers :probability (:probability winner)})))
+
 (defn- select-model [request dispatch candidates dispatcher-model]
   (let [ctx (resolve/resolve-crew-context (:config request) (:crew request)
                                            {:model-override dispatcher-model})
-        provider (turn-request/augment-provider (or (nexus/get :root) (get-in request [:config :root]))
+        system-one? (= :system-one (get-in ctx [:model-cfg :api]))
+        provider (when-not system-one?
+                   (turn-request/augment-provider (or (nexus/get :root) (get-in request [:config :root]))
                                                 (:provider ctx) (:session-key request) (:context-window ctx)
                                                 (select-keys (or (:model-cfg ctx) {})
-                                                             [:thinking-budget-max :think-mode :stateful :vision]))
+                                                             [:thinking-budget-max :think-mode :stateful :vision])))
         ack? (:ack dispatch)
-        result (api/chat provider (assoc (api/build-prompt provider
-                              {:model (:model ctx) :soul (system-text dispatch (seq candidates))
-                               :transcript [{:type "message" :message {:role "user" :content (prompt request candidates ack?)}}]
-                               :include-tool-batching-hint? false}) :effort 1))]
-    (if (:error result)
+        result (when-not system-one?
+                 (api/chat provider (assoc (api/build-prompt provider
+                                   {:model (:model ctx) :soul (system-text dispatch (seq candidates))
+                                    :transcript [{:type "message" :message {:role "user" :content (prompt request candidates ack?)}}]
+                                    :include-tool-batching-hint? false}) :effort 1)))]
+    (if system-one?
+      (system-one-answer request dispatch candidates ctx)
+      (if (:error result)
       {:error (:error result)}
       (let [{:keys [model reason ack]} (parse-answer (:content result))
+            raw-answer (when (string? (:content result)) (subs (:content result) 0 (min 500 (count (:content result)))))
             ack (when ack? (or ack (when (and (seq candidates) model (contains? (set candidates) model))
                                       (str "Handing this to " model "."))))]
         (cond
-          (and (seq candidates) (nil? model)) {:fallback :unreadable :ack ack}
-          (and (seq candidates) (not (contains? (set candidates) model))) {:fallback :ineligible :model model :ack ack}
-          :else {:model model :reason reason :ack ack})))))
+          (and (seq candidates) (nil? model)) {:fallback :unreadable :ack ack :answer raw-answer}
+          (and (seq candidates) (not (contains? (set candidates) model))) {:fallback :ineligible :model model :ack ack :answer raw-answer}
+          :else {:model model :reason reason :ack ack :answer raw-answer}))))))
 
 (defn resolve-candidates
   "Resolve the current selection against this turn's config, in model id order."
@@ -168,7 +214,7 @@
                 (let [choice (if (:model answer)
                                (resolve-router request (:model answer) path false)
                                {:model nil :path path})]
-                  (cond-> (assoc choice :reason (:reason answer))
+                  (cond-> (merge choice (select-keys answer [:reason :answer :probability]))
                     (and ack? (:ack answer)) (assoc :ack (:ack answer)
                                                    :ack-model dispatcher
                                                    :ack-delay-ms (or (:ack-delay-ms dispatch) 1500))))))))
@@ -190,14 +236,14 @@
       (do (future-cancel work) (log/warn :dispatch/fallback :session key :reason :timeout)
           (assoc request :dispatch-result {:fallback :timeout}))
       (:fallback result)
-      (do (log/warn :dispatch/fallback :session key :reason (:fallback result))
+      (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :answer (:answer result) :probability (:probability result))
           (assoc request :dispatch-result {:fallback (:fallback result)}))
       (:error result)
-      (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result))
+      (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :answer (:answer result))
           (assoc request :dispatch-result {:fallback :error}))
       :else
       (do (log/info :dispatch/routed :session key :model (:model result)
-                    :path (str/join " → " (:path result)) :reason (:reason result) :elapsed-ms elapsed)
+                    :path (str/join " → " (:path result)) :reason (:reason result) :elapsed-ms elapsed :answer (:answer result) :probability (:probability result))
           (cond-> request (:model result)
             (assoc :model-ref (:model result)
                    :dispatch-result (select-keys result [:model :reason :path])))))))
@@ -247,17 +293,17 @@
                 (assoc request :dispatch-result {:fallback :timeout}))
 
             (:error result)
-            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result))
+            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :answer (:answer result))
                 (assoc request :dispatch-result {:fallback :error}))
 
             (:fallback result)
-            (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :model (:model result))
+            (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :model (:model result) :answer (:answer result) :probability (:probability result))
                 (assoc request :dispatch-result {:fallback (:fallback result)}))
 
             :else
             (do (when (:model result)
                   (log/info :dispatch/routed :session key :model (:model result)
-                            :reason (:reason result) :elapsed-ms elapsed))
+                            :reason (:reason result) :elapsed-ms elapsed :answer (:answer result) :probability (:probability result)))
                 (cond-> request
                   (:model result) (assoc :model-ref (:model result)
                                          :dispatch-result (select-keys result [:model :reason]))))))))))))

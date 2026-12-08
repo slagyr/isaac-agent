@@ -258,6 +258,24 @@
     {:key (str "models." (->id alias) ".dispatch")
      :value "dispatcher and candidates use different provider accounts"}))
 
+(defn- system-one-role-errors [config]
+  (let [decision-only? (fn [alias] (= :system-one (get-in config [:models (->id alias) :api])))
+        indexed-candidates (fn [selection] (map-indexed vector (if (vector? selection) selection [])))]
+    (concat
+      (for [[crew-id crew] (:crew config)
+            :when (decision-only? (:model crew))]
+        {:key (str "crew." (->id crew-id) ".model") :value "System One model cannot serve turns"})
+      (for [[crew-id crew] (:crew config)
+            [index candidate] (indexed-candidates (get-in crew [:dispatch :candidates]))
+            :when (decision-only? candidate)]
+        {:key (str "crew." (->id crew-id) ".dispatch.candidates[" index "]")
+         :value "System One model cannot be a candidate"})
+      (for [[alias model] (:models config)
+            [index candidate] (indexed-candidates (get-in model [:dispatch :candidates]))
+            :when (decision-only? candidate)]
+        {:key (str "models." (->id alias) ".dispatch.candidates[" index "]")
+         :value "System One model cannot be a candidate"}))))
+
 (defn check-crew-model-aliases
   "Accept a crew (or defaults) model that matches either a registered model id
    or another model's :model provider string. Reject true ghosts."
@@ -268,6 +286,7 @@
                       (dispatch-model-errors config known)
                       (router-errors config known)
                       (concrete-model-errors config)
+                      (system-one-role-errors config)
                       (when-let [defaults-model (defaults/model-id config)]
                         (when-not (contains? known (->id defaults-model))
                           [{:key       "defaults.crew.model"

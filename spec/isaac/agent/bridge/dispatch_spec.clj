@@ -329,3 +329,37 @@
           (should= ["quick" "quick"] @seen)
           (should= "scholar" (:model-ref result))))))
   )
+
+(describe "System One choices"
+  (it "requests typed questions from the model's provider without a bearer key"
+    (let [seen (atom nil)
+          cfg (-> route-config
+                  (assoc-in [:models "quick"] {:model "augur-1" :provider "grover" :api :system-one})
+                  (assoc-in [:models "scholar" :description] "Deep work"))]
+      (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)
+                    llm-http/post-json! (fn [& args] (reset! seen args)
+                                          {:answers {:route {:choice "scholar" :probability 0.91}
+                                                     :requested {:choice "none" :probability 0.99}}})]
+        (should= "scholar" (:model (#'sut/system-one-answer {:config cfg :input "Status?"} {} ["sprint" "scholar"] {:model "augur-1" :provider-cfg {:base-url "http://localhost:11434"}})))
+        (should= "http://localhost:11434/v1/systemone" (first @seen))
+        (should= nil (get (second @seen) "Authorization"))
+        (should= "augur-1" (:model (nth @seen 2)))
+        (should= "Deep work" (get-in (nth @seen 2) [:questions :route :criteria :scholar])))))
+  (it "sends the provider's bearer key"
+    (let [headers (atom nil)]
+      (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)
+                    llm-http/post-json! (fn [_ hdrs & _] (reset! headers hdrs) {:answers {}})]
+        (#'sut/system-one-answer {:config route-config :input "Hi"} {} ["sprint"] {:model "augur-1" :provider-cfg {:api-key "secret"}})
+        (should= "Bearer secret" (get @headers "Authorization")))))
+  (it "passes over a no-tools candidate when tools are needed"
+    (let [cfg (assoc-in route-config [:models "scholar" :tags] #{:no-tools})]
+      (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)
+                    llm-http/post-json! (fn [& _] {:answers {:route {:choice "scholar" :probability 0.9}
+                                                                :needs-tools {:choice "yes" :probability 0.8}}})]
+        (should= :low-confidence (:fallback (#'sut/system-one-answer {:config cfg :input "Hi"} {} ["sprint" "scholar"] {:model "augur-1" :provider-cfg {}}))))))
+  (it "uses the configured confidence floor"
+    (let [cfg (assoc-in route-config [:crew "cordelia" :dispatch :min-probability] 0.8)]
+      (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)
+                    llm-http/post-json! (fn [& _] {:answers {:route {:choice "scholar" :probability 0.7}}})]
+        (should= :low-confidence (:fallback (#'sut/system-one-answer {:config cfg :input "Hi"} {:min-probability 0.8} ["sprint" "scholar"] {:model "augur-1" :provider-cfg {}}))))))
+)

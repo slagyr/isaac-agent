@@ -36,7 +36,6 @@ Feature: A System One model can be the dispatcher
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: a System One dispatcher picks the model from typed questions
     Given the following System One answers are queued:
       | question  | choice  | probability |
@@ -65,7 +64,6 @@ Feature: A System One model can be the dispatcher
       | message | user         | Refactor the beacon scheduler |
       | message | assistant    | Refactored the scheduler.     |
 
-  @wip
   Scenario: a model the user asks for by name wins over the route
     Given the following System One answers are queued:
       | question  | choice  | probability |
@@ -82,7 +80,6 @@ Feature: A System One model can be the dispatcher
       | level | event            | session | model  |
       | :info | :dispatch/routed | harbor  | sprint |
 
-  @wip
   Scenario: an unsure System One dispatcher falls back to the crew's model
     Given the following System One answers are queued:
       | question  | choice  | probability |
@@ -99,7 +96,6 @@ Feature: A System One model can be the dispatcher
       | level | event              | session | reason          |
       | :warn | :dispatch/fallback | harbor  | :low-confidence |
 
-  @wip
   Scenario: with ack on, a System One dispatcher's ack names the chosen model
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                  | value              |

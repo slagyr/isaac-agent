@@ -2768,3 +2768,19 @@
 (fcli/register-isaac-run-postflight!
   (fn []
     (session-observer/drain-all!)))
+
+(defn system-one-answers-queued [table]
+  (grover/queue-system-one!
+    (into {} (map (fn [row]
+                    (let [{:strs [question choice probability]} (zipmap (:headers table) row)]
+                      [(keyword question) {:choice choice :probability (Double/parseDouble probability)}])) (:rows table)))))
+
+(defn system-one-request-matches [table]
+  (await-turn!)
+  (let [request (->> (grover/provider-requests)
+                     (filter #(str/ends-with? (:url %) "/v1/systemone")) last :body)
+        result (match/match-object table request)]
+    (g/should= [] (:failures result))))
+
+(defgiven "the following System One answers are queued:" isaac.agent.session.session-steps/system-one-answers-queued)
+(defthen "the System One request matches:" isaac.agent.session.session-steps/system-one-request-matches)

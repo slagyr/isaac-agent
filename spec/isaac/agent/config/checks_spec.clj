@@ -364,3 +364,12 @@
       (should (some #(and (= "models.auto.dispatch" (:key %))
                          (= "router chain has no concrete model" (:value %))) errors))))
   )
+
+(describe "System One model role"
+  (it "rejects a decision-only model as a crew model or routing candidate"
+    (let [config {:models {"augur" {:model "augur-1" :provider "grover" :api :system-one}
+                           "sprint" {:model "sprint-wire" :provider "grover"}}
+                  :crew {"cordelia" {:model "augur" :dispatch {:dispatcher "sprint" :candidates ["augur"]}}}}
+          errors (:errors (sut/check-crew-model-aliases {:config config}))]
+      (should (some #(= "crew.cordelia.model" (:key %)) errors))
+      (should (some #(= "crew.cordelia.dispatch.candidates[0]" (:key %)) errors)))))

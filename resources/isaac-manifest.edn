@@ -484,7 +484,8 @@
                           :ack-delay-ms {:type :int}
                           :guidance {:type :string :description "Optional house rule appended to built-in dispatch rules"}
                           :candidates {:type :ignore :description "Vector of model ids, {:tags [keyword ...]}, or :all"}
-                          :timeout-ms {:type :int :validations [:positive?]}}}
+                          :timeout-ms {:type :int :validations [:positive?]}
+                          :min-probability {:type :double}}}
       :max-timers {:type :int
                    :description "Maximum pending timers per session (default 10)"
                    :validations [:positive?]}
@@ -759,14 +760,16 @@
     {:name :model,
      :type :map,
      :schema
-     {:dispatch {:type :map
+     {:api {:type :keyword :description "Model API override; :system-one for decision-only dispatchers"}
+      :dispatch {:type :map
                  :description "Router dispatcher and candidates"
                  :schema {:dispatcher {:type :id}
                           :ack {:type :boolean}
                           :ack-delay-ms {:type :int}
                           :guidance {:type :string :description "Optional house rule appended to built-in dispatch rules"}
                           :candidates {:type :ignore}
-                          :timeout-ms {:type :int :validations [:positive?]}}}
+                          :timeout-ms {:type :int :validations [:positive?]}
+                          :min-probability {:type :double}}}
       :description {:type :string :description "One-line model summary for dispatch"}
       :tags {:type :ignore :set-type? true :validations [:keyword-set?]
              :description "Model routing capabilities"}

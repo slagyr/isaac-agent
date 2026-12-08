@@ -70,7 +70,7 @@
   (merge (select-keys (defaults/provider-template cfg) [:stream-idle-timeout-ms])
          provider-cfg
          {:module-index (:module-index cfg)}
-         (select-keys model-cfg [:enforce-context-window :thinking-budget-max :think-mode])))
+         (select-keys model-cfg [:enforce-context-window :thinking-budget-max :think-mode :api])))
 
 (defn- model-override-provider [cfg provider-id provider-cfg model-cfg]
   (when provider-id

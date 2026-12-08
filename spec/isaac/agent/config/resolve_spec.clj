@@ -214,3 +214,15 @@
         (should= "RXUN_MISSING"
                  (get-in (sut/resolve-crew-context cfg "main")
                          [:provider-cfg :unresolved-refs (str "providers." marigold/grover-api ".api-key")]))))))
+(describe "model-specific API"
+  (it "overrides the provider API without changing provider credentials"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+      (with-redefs [llm-provider/make-provider (fn [_ cfg] {:cfg cfg})]
+        (let [cfg {:crew {"cordelia" {:model "sprint"}}
+                   :models {"sprint" {:model "sprint-wire" :provider "grover"}
+                            "augur" {:model "augur-1" :provider "grover" :api :system-one}}
+                   :providers {"grover" {:api "grover" :api-key "secret"}}}
+              ctx (sut/resolve-crew-context cfg "cordelia" {:model-override "augur"})]
+          (should= :system-one (get-in ctx [:model-cfg :api]))
+          (should= :system-one (get-in ctx [:provider :cfg :api]))
+          (should= "secret" (get-in ctx [:provider-cfg :api-key])))))))
