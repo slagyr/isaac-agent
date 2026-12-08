@@ -248,3 +248,20 @@ Feature: Session Storage
       | type    | message.role | message.id     |
       | message | toolResult   | call-port      |
       | message | toolResult   | call-starboard |
+
+  @wip
+  Scenario: a session stored without an update time takes its creation time, never the time it is read
+    Given the following sessions exist:
+      | name      | crew |
+      | old-shell | main |
+    And the isaac file "sessions/main/old-shell/session.edn" exists with:
+      """
+      {:id "old-shell" :name "old-shell" :crew "main" :created-at "2026-06-27T17:49:00"}
+      """
+    And the isaac file "sessions/index.edn" exists with:
+      """
+      {"old-shell" {:crew "main" :id "old-shell"}}
+      """
+    Then the following sessions match:
+      | id        | updated-at          |
+      | old-shell | 2026-06-27T17:49:00 |
