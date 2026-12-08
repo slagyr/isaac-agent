@@ -3,6 +3,7 @@
   (:require
     [cheshire.core :as json]
     [clojure.string :as str]
+    [isaac.agent.charge :as charge]
     [isaac.agent.config.resolve :as resolve]
     [isaac.agent.drive.request :as turn-request]
     [isaac.agent.llm.api.protocol :as api]
@@ -61,11 +62,11 @@
                               (let [{:keys [description tags]} (get-in (:config request) [:models model-id])]
                                 (str model-id " | " (or description "") " | "
                                      (str/join ", " (map name (sort tags)))))) candidates))
-       "\nPrevious turn model: " (previous-model request)
+       "\nPrevious turn model (a hint, not a reason): " (previous-model request)
        (when ack? (str "\nCrew: " (:crew request) "\nCrew voice: " (crew-voice request)))))
 
 (def ^:private SYSTEM
-  "Choose one candidate. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
+  "Choose one candidate. The previous turn's model is context only; choose by what this prompt needs. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
 
 (def ^:private ACK-INSTRUCTION
   " Answer in JSON with \"ack\": one short line in the crew voice acknowledging what the user asked and what the crew is about to do. Do not mention models, routing, switching or the dispatcher. If no candidates, answer with only ack.")
@@ -163,7 +164,10 @@
                    :dispatch-result (select-keys result [:model :reason :path])))))))
 
 (defn route [request]
-  (let [cfg (or (when (map? (:config request)) (:config request))
+  (if (charge/slash? request)
+    (do (log/info :dispatch/skipped :session (:session-key request) :reason :slash)
+        request)
+    (let [cfg (or (when (map? (:config request)) (:config request))
                 (some-> (:config request) deref)
                 (loader/snapshot "model dispatch"))
         request (assoc request :config cfg)
@@ -217,4 +221,4 @@
                             :reason (:reason result) :elapsed-ms elapsed))
                 (cond-> request
                   (:model result) (assoc :model-ref (:model result)
-                                         :dispatch-result (select-keys result [:model :reason])))))))))))
+                                         :dispatch-result (select-keys result [:model :reason]))))))))))))

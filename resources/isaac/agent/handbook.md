@@ -121,6 +121,8 @@ skips dispatch with `:dispatch/skipped` (warn, `:no-candidates`); with `:ack tru
 the acknowledgement still runs. Each model can have a one-line `:description`
 and keyword-set `:tags`, such as `#{:quick :coding}`. The dispatcher sees the current prompt,
 one line per candidate (id, description, tags), and the previous turn's model.
+The previous model is only a hint, not a reason to choose it again; the dispatcher
+chooses based on what the current prompt needs.
 It answers in plain JSON text:
 `{"target":{"model":"scholar"},"reason":"deep coding work"}`. Fenced JSON
 and surrounding prose are accepted; only a candidate id can be chosen. The
@@ -138,7 +140,11 @@ provider model string.
 An unreadable answer (`:unreadable`), non-candidate choice (`:ineligible`),
 provider failure (`:error`), or timeout (`:timeout`) falls back to the crew's
 normal model. Timeout defaults to 3000 ms and abandons the outstanding call.
-A concrete session `/model` choice or concrete `--with-model` selection skips legacy crew dispatch; a router selection dispatches every turn. Crews without routing make no dispatcher call.
+Slash input (starting with `/`) skips dispatch entirely, including router and
+ack-only dispatch: no dispatcher call or acknowledgement is sent, and
+`:dispatch/skipped` records `:slash` at info. A concrete session `/model` choice
+or concrete `--with-model` selection skips legacy crew dispatch; a router
+selection dispatches every non-slash turn. Crews without routing make no dispatcher call.
 Watch `:dispatch/routed` (info: session, model, reason, elapsed-ms),
 `:dispatch/skipped` (info: session, reason), and `:dispatch/fallback`
 (warn: session, reason; includes model for ineligible answers and error for

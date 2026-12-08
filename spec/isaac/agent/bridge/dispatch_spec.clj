@@ -105,6 +105,29 @@
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"grand\"}}"})]
       (should= nil (:model-ref (route-with {}))))))
 
+(describe "slash commands bypass dispatch"
+  (redefs-around [llm-provider/make-provider (fn [name cfg] (responses/make name cfg))])
+  (it "leaves the slash request intact without calling the dispatcher for ids, tags, all, and routers"
+    (doseq [selection [["sprint" "scholar"] {:tags [:quick]} :all]
+            cfg [(assoc-in route-config [:crew "cordelia" :dispatch :candidates] selection)
+                 (-> route-config
+                     (assoc-in [:crew "cordelia" :model] "auto")
+                     (assoc-in [:models "auto" :dispatch]
+                               {:dispatcher "quick" :candidates selection}))]]
+      (let [request {:config cfg :crew "cordelia" :session-key "harbor" :input "/status"}]
+        (log/capture-logs
+          (with-redefs [api/chat (fn [& _] (throw (Exception. "unexpected dispatcher call")))]
+            (should= request (sut/route request))
+            (should (some #(and (= :dispatch/skipped (:event %))
+                                (= :slash (:reason %))
+                                (= "harbor" (:session %))
+                                (= :info (:level %))) @log/captured-logs)))))))
+  (it "does not treat leading whitespace as a slash command"
+    (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                  (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
+                  api/chat (fn [& _] {:content "{\"target\":{\"model\":\"scholar\"}}"})]
+      (should= "scholar" (:model-ref (route-with {:input " /status"}))))))
+
 (describe "dispatcher runtime context"
   (redefs-around [llm-provider/make-provider (fn [name cfg] (responses/make name cfg))])
   (it "routes with the saved OAuth device login under the Isaac root"
@@ -188,6 +211,11 @@
                             (= :no-candidates (:reason %))) @log/captured-logs))))))
 
 (describe "dispatcher instructions and previous model"
+  (it "labels the previous model as a hint and says to choose by this prompt"
+    (let [prompt (#'sut/prompt {:config route-config :input "Fix the beacon"} ["sprint"] false)]
+      (should (clojure.string/includes? prompt "Previous turn model (a hint, not a reason): unknown"))
+      (should (clojure.string/includes? (deref #'sut/SYSTEM)
+                                          "The previous turn's model is context only; choose by what this prompt needs."))))
   (it "asks for a request-specific ack without routing chatter"
     (should (re-find #"(?s)ack.*crew.*asked.*Do not mention models, routing" (deref #'sut/ACK-INSTRUCTION))))
   (it "uses the configured id for a recorded provider model"

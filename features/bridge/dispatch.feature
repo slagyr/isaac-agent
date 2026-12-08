@@ -138,14 +138,12 @@ Feature: A dispatcher picks the model for each turn
       | event    | result.model | result.dispatch.fallback |
       | turn-end | sprint       | :unreadable              |
 
-  @wip
   Scenario: a slash command skips the dispatcher
     When the user sends "/status" on session "harbor" via memory comm
     Then the log has entries matching:
       | level | event             | session | reason |
       | :info | :dispatch/skipped | harbor  | :slash |
 
-  @wip
   Scenario: the dispatcher is told the previous turn's model is only a hint
     Given the following model responses are queued:
       | type | content                                                     | model       |
