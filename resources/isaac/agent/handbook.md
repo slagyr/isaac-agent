@@ -119,16 +119,24 @@ config each turn, sorted by model id; the dispatcher itself is offered only
 when selected. An unmatched tag selection warns during config validation and
 skips dispatch with `:dispatch/skipped` (warn, `:no-candidates`); with `:ack true`
 the acknowledgement still runs. Each model can have a one-line `:description`
-and keyword-set `:tags`, such as `#{:quick :coding}`. The dispatcher sees the current prompt,
-one line per candidate (id, description, tags), and the previous turn's model.
-The previous model is only a hint, not a reason to choose it again; the dispatcher
-chooses based on what the current prompt needs.
-Model names in the prompt are subject matter, not routing requests unless the user explicitly asks to use one; hypotheticals are not facts.
-Describe models that should never handle tool work as "no tool work"; short prompts needing tools or approving proposed work are real work, not simple tasks.
-It answers in plain JSON text:
-`{"target":{"model":"scholar"},"reason":"deep coding work"}`. Fenced JSON
-and surrounding prose are accepted; only a candidate id can be chosen. The
-one-shot dispatcher call uses the model's normal provider without tools, never
+and keyword-set `:tags`, such as `#{:quick :coding}`.
+
+The built-in prompt lists candidates by id, description, and tags, the previous
+turn's model (a hint only), the last four user/assistant messages (oldest first,
+clipped to 500 characters each), and the latest request. Acks and tool entries
+are excluded. It explicitly tells the dispatcher to route the request rather
+than answer it. Describe models that should never handle tool work as "no tool
+work"; short prompts needing tools or approving proposed work are real work,
+not simple tasks. Model names in the prompt are subject matter, not routing
+requests unless the user explicitly asks to use one; hypotheticals are not
+facts. Configure `:dispatch {:guidance "…"}` on a crew or router to append one
+house rule to the built-in rules; no custom prompt is needed or supported.
+The requested answer is plain JSON: `{"model":"scholar"}` (or, with
+`:ack true`, `{"model":"scholar","ack":"On it."}`). Legacy
+`{"target":{"model":"scholar"},"reason":"deep coding work"}` remains
+accepted, and a supplied reason is still logged. Fenced JSON and surrounding
+prose are accepted; only a candidate id can be chosen. The dispatcher uses the
+lowest available effort. The one-shot dispatcher call uses the model's normal provider without tools, never
 streams to the comm, and neither its prompt nor its answer enters the session
 transcript. The actual answer is recorded under the selected model. The turn result passed to
 `on-turn-end` includes `:model`, the configured id of the model that handled
@@ -163,8 +171,9 @@ the dispatcher response nor its ack enters the main model's messages. Delivered
 acks are saved with the session as `ack` transcript entries (with the dispatcher's
 model), after the user's message and before the crew's first reply; they are
 never sent to the crew or included in token estimates or compaction summaries.
-An ack suppressed by a reply before the delay is not saved. No bulletin is sent
-when the dispatcher omits the ack.
+An ack suppressed by a reply before the delay is not saved. When a routed turn has `:ack true` and the dispatcher omits the ack, Isaac
+delivers and saves `Handing this to <model id>.` instead. An ack-only dispatcher
+with no candidates retains its current behavior and has no fallback ack.
 
 ## Prompt headers: troubleshooting
 

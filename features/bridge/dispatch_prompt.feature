@@ -35,7 +35,6 @@ Feature: Every dispatcher answers with a model and an optional ack
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: the dispatcher answers with just a model
     Given the following model responses are queued:
       | type | content                   | model        |
@@ -49,7 +48,6 @@ Feature: Every dispatcher answers with a model and an optional ack
       | level | event            | session | model   |
       | :info | :dispatch/routed | harbor  | scholar |
 
-  @wip
   Scenario: the dispatcher is handed the recent conversation and told not to answer it
     Given session "harbor" has transcript:
       | type    | message.role | message.content                                      |
@@ -64,7 +62,6 @@ Feature: Every dispatcher answers with a model and an optional ack
       | key                  | value                                                                                                                                      |
       | messages[-1].content | #"(?s).*<conversation>.*The harbor is dark\..*relight the beacon and both lamps.*</conversation>.*<latest_request>.*Yes, go ahead.*Do not answer it.*" |
 
-  @wip
   Scenario: a router's guidance is added to the built-in rules
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                | value                                    |
@@ -82,7 +79,6 @@ Feature: Every dispatcher answers with a model and an optional ack
       | key                 | value                                                                                                      |
       | messages[0].content | #"(?s).*Model names in the prompt are subject matter.*Anything about the lighthouse is scholar work.*"    |
 
-  @wip
   Scenario: with ack on and no ack from the dispatcher, the ack names the chosen model
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                  | value              |
@@ -104,7 +100,6 @@ Feature: Every dispatcher answers with a model and an optional ack
       | reply      |              | Refactored the scheduler. |
       | turn-end   |              |                           |
 
-  @wip
   Scenario: the dispatcher's own ack is used when it gives one
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                  | value              |

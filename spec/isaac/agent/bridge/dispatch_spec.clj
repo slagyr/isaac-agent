@@ -12,6 +12,9 @@
     [speclj.core :refer [describe it redefs-around should= should]]))
 
 (describe "dispatcher answers"
+  (it "reads a direct model choice ahead of a legacy target"
+    (should= {:model "scholar" :reason nil}
+             (sut/parse-answer "{\"model\":\"scholar\",\"target\":{\"model\":\"sprint\"}}")))
   (it "reads a fenced JSON choice"
     (should= {:model "scholar" :reason "deep"}
              (sut/parse-answer "```json\n{\"target\":{\"model\":\"scholar\"},\"reason\":\"deep\"}\n```")))
@@ -92,12 +95,12 @@
                                                  {:dispatcher "quick" :ack true})})]
         (should= nil (:model-ref result))
         (should= "Aye, checking." (:dispatch-ack result)))))
-  (it "does not schedule an acknowledgement when the answer omits it"
+  (it "supplies an acknowledgement when the routed answer omits it"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
                   (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"sprint\"}}"})]
-      (should= nil (:dispatch-ack (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :ack] true)})))))
+      (should= "Handing this to sprint." (:dispatch-ack (route-with {:config (assoc-in route-config [:crew "cordelia" :dispatch :ack] true)})))))
   (it "rejects an ineligible model"
     (with-redefs [isaac.agent.config.resolve/resolve-crew-context
                   (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
@@ -209,6 +212,38 @@
                                                          {:tags [:deep]})})))
         (should (some #(and (= :dispatch/skipped (:event %))
                             (= :no-candidates (:reason %))) @log/captured-logs))))))
+
+(describe "dispatcher context"
+  (it "shows the last four conversational messages, clipping each to 500 characters"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] ::store)
+                  isaac.agent.session.store.spi/get-session (fn [& _] nil)
+                  isaac.agent.session.store.spi/get-transcript
+                  (fn [& _] (concat [{:type "message" :message {:role "user" :content "old"}}
+                                   {:type "ack" :message {:role "assistant" :content "Aye"}}
+                                   {:type "tool" :message {:role "tool" :content "secret"}}]
+                                  (for [n (range 5)]
+                                    {:type "message" :message {:role (if (even? n) "user" "assistant")
+                                                               :content (str n (apply str (repeat 600 "x")))}})))]
+      (let [text (#'sut/prompt {:config route-config :session-key "harbor" :input "Now"} ["sprint"] false)
+            context (second (re-find #"(?s)<conversation>\n(.*?)\n</conversation>" text))]
+        (should= 4 (count (clojure.string/split-lines context)))
+        (should= 511 (count (first (clojure.string/split-lines context))))
+        (should (clojure.string/starts-with? context "assistant: 1"))
+        (should (clojure.string/includes? text "<latest_request>\nNow\n</latest_request>")))))
+  (it "leaves a new session's conversation empty"
+    (let [text (#'sut/prompt {:config route-config :input "Hello"} ["sprint"] false)]
+      (should (clojure.string/includes? text "<conversation>\n</conversation>"))))
+  (it "appends guidance only when configured"
+    (should (clojure.string/includes? (#'sut/system-text {:guidance "Lighthouses are scholar work"} true)
+                                      "8. Lighthouses are scholar work"))
+    (should= false (clojure.string/includes? (#'sut/system-text {} true) "8.")))
+  (it "requests low effort on the dispatcher call"
+    (let [seen (atom nil)]
+      (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                    (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
+                    api/chat (fn [_ prompt] (reset! seen (:effort prompt)) {:content "{\"model\":\"scholar\"}"})]
+        (route-with {})
+        (should= 1 @seen)))))
 
 (describe "dispatcher instructions and previous model"
   (it "labels the previous model as a hint and says to choose by this prompt"

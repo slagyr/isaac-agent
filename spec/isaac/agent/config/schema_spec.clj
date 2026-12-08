@@ -77,6 +77,18 @@
                                  :tools {:allow       [:fs/read :fs/write]
                                          :directories {:allow [:cwd "/tmp/playground"]}}})))
 
+    (it "crew and router accept dispatch guidance"
+      (should= "Send lighthouse work to scholar"
+               (get-in (lexicon/conform (runtime-spec sut/crew)
+                                       {:dispatch {:dispatcher (keyword test-model-id)
+                                                   :guidance "Send lighthouse work to scholar"}})
+                       [:dispatch :guidance]))
+      (should= "Prefer sprint for questions"
+               (get-in (lexicon/conform (runtime-spec sut/model)
+                                       {:dispatch {:dispatcher (keyword test-model-id)
+                                                   :guidance "Prefer sprint for questions"}})
+                       [:dispatch :guidance])))
+
     (it "crew conforms with context-mode"
       (should= {:context-mode :reset
                 :model        test-model-id}

@@ -482,6 +482,7 @@
                  :schema {:dispatcher {:type :id}
                           :ack {:type :boolean}
                           :ack-delay-ms {:type :int}
+                          :guidance {:type :string :description "Optional house rule appended to built-in dispatch rules"}
                           :candidates {:type :ignore :description "Vector of model ids, {:tags [keyword ...]}, or :all"}
                           :timeout-ms {:type :int :validations [:positive?]}}}
       :max-timers {:type :int
@@ -763,6 +764,7 @@
                  :schema {:dispatcher {:type :id}
                           :ack {:type :boolean}
                           :ack-delay-ms {:type :int}
+                          :guidance {:type :string :description "Optional house rule appended to built-in dispatch rules"}
                           :candidates {:type :ignore}
                           :timeout-ms {:type :int :validations [:positive?]}}}
       :description {:type :string :description "One-line model summary for dispatch"}
