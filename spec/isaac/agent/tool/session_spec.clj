@@ -47,6 +47,14 @@
           (should= 32768 (get-in data [:context :window]))
           (should= "2026-04-27T10:00:00Z" (:created_at data))))
 
+      (it "reports unknown origin without claiming the session was started by CLI"
+        (store-helper/create-session! support/test-dir "old-shell" {:crew crew-name})
+        (with-redefs [store/get-session (fn [_ _] {:id "old-shell" :crew crew-name})]
+          (let [result (helper/with-config base-cfg
+                         (sut/session-info-tool {"session_key" "old-shell"}))
+                data   (json/parse-string (:result result) true)]
+            (should-be-nil (:origin data)))))
+
       (it "resolves alias and provider when the session stores the upstream model name"
         (store-helper/create-session! support/test-dir "si-upstream" {:crew crew-name :cwd support/test-dir})
         (store-helper/update-session! support/test-dir "si-upstream" {:model "lettuce-grande"})

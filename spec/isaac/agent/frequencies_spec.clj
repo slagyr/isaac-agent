@@ -129,6 +129,12 @@
         (should= false (:create? result))
         (should= "recent" (:session-key result))))
 
+    (it "selects a dated session over an undated shell"
+      (with-redefs [store/list-sessions (fn [_] [{:id "shell" :crew "ketch"}
+                                               {:id "recent" :crew "ketch" :updated-at "2026-04-12T15:00:00"}])]
+        (should= "recent" (:session-key (sut/resolve-session-targets {:crew "ketch" :create :never}
+                                                                    (store/registered-store))))))
+
     (it "selects the oldest crew session when :prefer :oldest"
       (helper/create-session! "/test" "older" {:crew "ketch" :updated-at "2026-04-10T10:00:00"})
       (helper/create-session! "/test" "recent" {:crew "ketch" :updated-at "2026-04-12T15:00:00"})

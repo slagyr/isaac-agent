@@ -681,17 +681,16 @@
 
 ;; region ----- Session defaults & store helpers -----
 
-(defn with-session-defaults [now-fn normalize-ts-fn entry]
+(defn with-session-defaults [_now-fn normalize-ts-fn entry]
   (let [entry (session-schema/conform-read entry)
         id    (or (:id entry) (:key entry))]
     (conform-session-read
       (-> entry
           (assoc :id id :key (or (:key entry) id))
           (update :name #(or % id))
-          (update :origin #(or % {:kind :cli}))
           (update :cwd #(or % (System/getProperty "user.dir")))
           (update :created-at #(some-> % normalize-ts-fn))
-          (update :updated-at #(or (some-> % normalize-ts-fn) (now-fn)))
+          (update :updated-at #(or (some-> % normalize-ts-fn) (some-> (:created-at entry) normalize-ts-fn)))
           (update :tags session-store/tags->set)
           (update :compaction-count #(or % 0))
           (update :segment #(or % 0))
@@ -924,7 +923,7 @@
                                      :title             (:title opts)
                                      :nonce             (or (:nonce opts) (new-nonce))
                                      :sessionId         transcript-id
-                                     :origin            (:origin opts)
+                                     :origin            (or (:origin opts) {:kind :cli})
                                      :history-retention retention
                                      :created-at        now
                                      :updated-at        now
@@ -1034,7 +1033,7 @@
 
 (defn most-recent-session [read-store-fn root crew-id fs]
   (->> (list-sessions read-store-fn root crew-id fs)
-       (sort-by :updated-at)
+       (sort-by #(or (:updated-at %) ""))
        last))
 
 (defn get-session [read-store-fn root identifier fs]

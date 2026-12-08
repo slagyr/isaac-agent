@@ -102,6 +102,22 @@
         (should-not (contains? entry :session-policy))))
     )
 
+  (describe "legacy sessions"
+    (it "hydrates an undated shell without inventing its timestamp or origin"
+      (let [root "/legacy-shells"
+            fs*  (fs/instance)
+            s    (sut/create-store root)]
+        (fs/mkdirs fs* (c/session-dir root "main" "shell"))
+        (fs/spit fs* (c/session-edn-path root "main" "shell")
+                 (c/write-edn {:id "shell" :name "shell" :crew "main"}))
+        (let [entry (store/get-session s "shell")]
+          (should-be-nil (:updated-at entry))
+          (should-be-nil (:created-at entry))
+          (should-be-nil (:origin entry)))
+        (store/open-session! s "recent" {:crew "main"})
+        (should= "recent" (:id (store/most-recent-session s)))
+        (should= "recent" (store/default-session s "main" {})))))
+
   (describe "rename-session!"
 
     (it "moves the nested directory so the old id cannot hydrate from disk"

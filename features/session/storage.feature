@@ -249,7 +249,6 @@ Feature: Session Storage
       | message | toolResult   | call-port      |
       | message | toolResult   | call-starboard |
 
-  @wip
   Scenario: a session stored without an update time takes its creation time, never the time it is read
     Given the following sessions exist:
       | name      | crew |

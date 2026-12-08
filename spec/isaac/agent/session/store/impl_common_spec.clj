@@ -27,6 +27,25 @@
                                            {:id "ops-room" :name "ops-room" :tags [:ops]})]
       (should= #{:ops} (:tags entry)))))
 
+(describe "legacy session reads"
+  (it "uses the creation time instead of the read time for an old shell"
+    (let [entry (sut/with-session-defaults (constantly "2099-01-01T00:00:00") identity
+                                           {:id "old-shell" :created-at "2026-06-27T17:49:00"})]
+      (should= "2026-06-27T17:49:00" (:updated-at entry))
+      (should-be-nil (:origin entry))))
+
+  (it "leaves the time and origin unknown when neither was stored"
+    (let [entry (sut/with-session-defaults (constantly "2099-01-01T00:00:00") identity
+                                           {:id "empty-shell"})]
+      (should-be-nil (:updated-at entry))
+      (should-be-nil (:created-at entry))
+      (should-be-nil (:origin entry))))
+
+  (it "never chooses a shell with no time over a dated session"
+    (let [sessions {"shell" {:id "shell"}
+                    "dated" {:id "dated" :updated-at "2026-06-27T17:49:00"}}]
+      (should= "dated" (:id (sut/most-recent-session (fn [_ _] sessions) test-dir nil nil))))))
+
 (describe "transcript entry cap"
   (it "caps text blocks as well as plain strings without dropping tool calls"
     (let [result (sut/cap-message "marigold" {:role "assistant"

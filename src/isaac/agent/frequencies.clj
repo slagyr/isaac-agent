@@ -106,7 +106,7 @@
        vec))
 
 (defn- pick-by-prefer [sessions prefer]
-  (let [sorted (sort-by (juxt :updated-at :id) sessions)]
+  (let [sorted (sort-by (juxt #(or (:updated-at %) "") :id) sessions)]
     (case (or prefer :recent)
       :oldest (first sorted)
       :recent (last sorted))))

@@ -39,7 +39,7 @@
                  :dispatch    (when-let [path (:last-dispatch-path session)] {:path path})
                  :session     (:id session)
                 :cwd         (:cwd session)
-                :origin      (or (:origin session) {:kind "cli"})
+                :origin      (:origin session)
                 :created_at  (->z (:created-at session))
                 :updated_at  (->z (:updated-at session))
                 :context     {:used   (or (:total-tokens session) 0)

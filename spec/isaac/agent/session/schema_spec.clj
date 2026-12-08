@@ -29,6 +29,9 @@
     (should= "scholar" (:last-turn-model (sut/conform-read {:id "harbor" :name "Harbor"
                                                              :last-turn-model "scholar"}))))
 
+  (it "accepts a session that never had an origin"
+    (should-be-nil (:origin (sut/conform-read {:id "old-shell" :name "Old Shell"}))))
+
   (it "drops unknown keys on read"
     (should-not (contains? (sut/conform-read {:id "alpha" :name "Alpha" :mystery true}) :mystery)))
 

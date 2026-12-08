@@ -246,7 +246,9 @@
   (alter-var-root #'ffs/isaac-file-exists-with-content
                   (fn [orig]
                     (fn [path content]
-                      (orig path (stamp-fixture-default-crew path content))))))
+                      (orig path (stamp-fixture-default-crew path content))
+                      (when (str/ends-with? path "/session.edn")
+                        (store/register-store! (with-feature-fs #(real-sidecar-create-store (root-dir) (mem-fs)))))))))
 
 (defn- notify-config-change! [_path]
   (invalidate-feature-config!))

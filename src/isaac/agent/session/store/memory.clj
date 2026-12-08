@@ -258,7 +258,7 @@
 
   (most-recent-session [_]
     (hydrate-all! root state)
-    (->> (vals (:sessions @state)) (sort-by :updated-at) last))
+    (->> (vals (:sessions @state)) (sort-by #(or (:updated-at %) "")) last))
 
   (get-session [_ name]
     (let [id (c/session-id name)]
@@ -531,10 +531,10 @@
   (default-session [_ crew _opts]
     (let [crew-id (when crew (if (keyword? crew) (name crew) (str crew)))
           recent  (or (when crew-id
-                        (last (sort-by :updated-at
+                        (last (sort-by #(or (:updated-at %) "")
                                        (filter #(= crew-id (:crew %))
                                                (vals (:sessions @state))))))
-                      (->> (vals (:sessions @state)) (sort-by :updated-at) last))]
+                      (->> (vals (:sessions @state)) (sort-by #(or (:updated-at %) "")) last))]
       (:id recent)))
   (repair-transcript! [_ session-id]
     (let [id (c/session-id session-id)]

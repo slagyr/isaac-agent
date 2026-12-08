@@ -302,6 +302,8 @@ crew member's config, one directory per session under the state root
 compaction records). `config:sessions.store` selects `:ednl-dir` (the
 default) or `:memory` (test/ephemeral use).
 
+A session's update time comes from its writes, never from reading it.
+
 Which session a turn actually lands on — an existing one, or a new one —
 is decided by **frequencies**; see Frequencies, below, for the shape and
 matching rules.
