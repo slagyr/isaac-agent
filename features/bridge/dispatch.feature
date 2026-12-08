@@ -154,7 +154,6 @@ Feature: A dispatcher picks the model for each turn
       | key                  | value                                                     |
       | messages[-1].content | #"(?s).*Previous turn model \(a hint, not a reason\): .*" |
 
-  @wip
   Scenario: the dispatcher is told that model names in a prompt are subject matter
     Given the following model responses are queued:
       | type | content                                                 | model       |

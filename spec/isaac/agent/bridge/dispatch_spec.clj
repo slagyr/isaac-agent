@@ -216,6 +216,14 @@
       (should (clojure.string/includes? prompt "Previous turn model (a hint, not a reason): unknown"))
       (should (clojure.string/includes? (deref #'sut/SYSTEM)
                                           "The previous turn's model is context only; choose by what this prompt needs."))))
+  (it "treats a question about scholar as subject matter, not a request to use scholar"
+    (let [instructions (deref #'sut/SYSTEM)]
+      (should (clojure.string/includes? instructions
+                                          "Model names in the prompt are subject matter, not a routing request."))
+      (should (clojure.string/includes? instructions
+                                          "Pick a named model only when the user tells you to use it for this turn."))
+      (should (clojure.string/includes? instructions
+                                          "Treat \"if\" and \"what if\" as questions, not as facts."))))
   (it "asks for a request-specific ack without routing chatter"
     (should (re-find #"(?s)ack.*crew.*asked.*Do not mention models, routing" (deref #'sut/ACK-INSTRUCTION))))
   (it "uses the configured id for a recorded provider model"

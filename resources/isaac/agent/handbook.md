@@ -123,6 +123,7 @@ and keyword-set `:tags`, such as `#{:quick :coding}`. The dispatcher sees the cu
 one line per candidate (id, description, tags), and the previous turn's model.
 The previous model is only a hint, not a reason to choose it again; the dispatcher
 chooses based on what the current prompt needs.
+Model names in the prompt are subject matter, not routing requests unless the user explicitly asks to use one; hypotheticals are not facts.
 It answers in plain JSON text:
 `{"target":{"model":"scholar"},"reason":"deep coding work"}`. Fenced JSON
 and surrounding prose are accepted; only a candidate id can be chosen. The
