@@ -153,3 +153,31 @@ Feature: A dispatcher picks the model for each turn
     Then LLM request 1 matches:
       | key                  | value                                                     |
       | messages[-1].content | #"(?s).*Previous turn model \(a hint, not a reason\): .*" |
+
+  @wip
+  Scenario: the dispatcher is told that model names in a prompt are subject matter
+    Given the following model responses are queued:
+      | type | content                                                 | model       |
+      | text | {"target": {"model": "sprint"}, "reason": "an opinion"} | quick-wire  |
+      | text | Keep it.                                                | sprint-wire |
+    When the user sends "Is scholar worth keeping?" on session "harbor" via memory comm
+    Then LLM request 1 matches:
+      | key                 | value                                                   |
+      | messages[0].content | #"(?s).*Model names in the prompt are subject matter.*" |
+    And LLM request 2 matches:
+      | key   | value       |
+      | model | sprint-wire |
+
+  @wip
+  Scenario: the dispatcher is told that short prompts needing tools are real work
+    Given the following model responses are queued:
+      | type | content                                                    | model        |
+      | text | {"target": {"model": "scholar"}, "reason": "edits a file"} | quick-wire   |
+      | text | Removed.                                                   | scholar-wire |
+    When the user sends "Drop the old beacon from the config" on session "harbor" via memory comm
+    Then LLM request 1 matches:
+      | key                 | value                                                           |
+      | messages[0].content | #"(?s).*needs files, commands, or a look at a running system.*" |
+    And LLM request 2 matches:
+      | key   | value        |
+      | model | scholar-wire |
