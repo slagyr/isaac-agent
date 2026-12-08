@@ -167,7 +167,6 @@ Feature: A dispatcher picks the model for each turn
       | key   | value       |
       | model | sprint-wire |
 
-  @wip
   Scenario: the dispatcher is told that short prompts needing tools are real work
     Given the following model responses are queued:
       | type | content                                                    | model        |

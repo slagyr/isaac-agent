@@ -224,6 +224,14 @@
                                           "Pick a named model only when the user tells you to use it for this turn."))
       (should (clojure.string/includes? instructions
                                           "Treat \"if\" and \"what if\" as questions, not as facts."))))
+  (it "treats short prompts requiring tools or approving prior work as real work"
+    (let [instructions (deref #'sut/SYSTEM)]
+      (should (clojure.string/includes? instructions
+                                          "A prompt that needs files, commands, or a look at a running system is real work even when it is short."))
+      (should (clojure.string/includes? instructions
+                                          "So is a short approval of work already proposed."))
+      (should (clojure.string/includes? instructions
+                                          "Do not give either to a candidate described as for simple or short tasks."))))
   (it "asks for a request-specific ack without routing chatter"
     (should (re-find #"(?s)ack.*crew.*asked.*Do not mention models, routing" (deref #'sut/ACK-INSTRUCTION))))
   (it "uses the configured id for a recorded provider model"

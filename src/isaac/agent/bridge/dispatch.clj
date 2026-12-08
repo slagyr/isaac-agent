@@ -66,7 +66,7 @@
        (when ack? (str "\nCrew: " (:crew request) "\nCrew voice: " (crew-voice request)))))
 
 (def ^:private SYSTEM
-  "Choose one candidate. The previous turn's model is context only; choose by what this prompt needs. Model names in the prompt are subject matter, not a routing request. Pick a named model only when the user tells you to use it for this turn. Treat \"if\" and \"what if\" as questions, not as facts. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
+  "Choose one candidate. The previous turn's model is context only; choose by what this prompt needs. Model names in the prompt are subject matter, not a routing request. Pick a named model only when the user tells you to use it for this turn. Treat \"if\" and \"what if\" as questions, not as facts. A prompt that needs files, commands, or a look at a running system is real work even when it is short. So is a short approval of work already proposed. Do not give either to a candidate described as for simple or short tasks. Answer only with a JSON object: {\"target\": {\"model\": \"<candidate id>\"}, \"reason\": \"<short>\"}.")
 
 (def ^:private ACK-INSTRUCTION
   " Answer in JSON with \"ack\": one short line in the crew voice acknowledging what the user asked and what the crew is about to do. Do not mention models, routing, switching or the dispatcher. If no candidates, answer with only ack.")
