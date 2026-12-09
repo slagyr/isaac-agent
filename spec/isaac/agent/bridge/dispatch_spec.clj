@@ -364,6 +364,14 @@
         (should= "noul" (get-in (nth @seen 2) [:questions :needs-tools :type]))
         (should= "noul" (get-in (nth @seen 2) [:questions :go-ahead :type]))
         (should= "Deep work" (get-in (nth @seen 2) [:questions :route :criteria :scholar])))))
+  (it "routes by the chosen option's probability when the HTTP client keywordizes option keys"
+    (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)
+                  llm-http/post-json! (fn [& _] {:answers {:route {:type "choice" :choice "scholar"
+                                                                 :probabilities {:scholar 0.91 :sprint 0.09}}}})]
+      (let [result (#'sut/system-one-answer {:config route-config :input "Status?"} {}
+                                            ["sprint" "scholar"] {:model "augur-1" :provider-cfg {}})]
+        (should= "scholar" (:model result))
+        (should= 0.91 (:probability result)))))
   (it "sends the provider's bearer key"
     (let [headers (atom nil)]
       (with-redefs [isaac.agent.bridge.dispatch/session-store (fn [_] nil)

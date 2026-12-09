@@ -130,10 +130,13 @@
                                       (cond-> (select-keys cfg [:simulate-provider :timeout])
                                         (= "grover" (some-> ctx :model-cfg :provider name)) (assoc :simulate-provider "grover")))
         answers (:answers response)
-        choice (fn [q] (let [answer (get answers q)]
-                         (let [probability (get-in answer [:probabilities (:choice answer)])]
-                           (when (and (= "choice" (:type answer)) (number? probability))
-                             (assoc answer :probability probability)))))
+        choice (fn [q] (let [answer (get answers q)
+                             option (:choice answer)
+                             probabilities (:probabilities answer)
+                             probability (or (get probabilities option)
+                                             (when (string? option) (get probabilities (keyword option))))]
+                         (when (and (= "choice" (:type answer)) (number? probability))
+                           (assoc answer :probability probability))))
         threshold (or (:min-probability dispatch) 0.4)
         requested (choice :requested)
         route (choice :route)

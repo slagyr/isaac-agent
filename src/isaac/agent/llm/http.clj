@@ -173,7 +173,10 @@
   (if (simulated-provider? {:simulate-provider simulate-provider})
     (do
       (log-http-request! url headers body {:session-key session-key :simulate-provider simulate-provider :timeout timeout} false)
-      (grover/post-json! simulate-provider url headers body))
+      (let [response (grover/post-json! simulate-provider url headers body)]
+        (if (str/ends-with? url "/v1/systemone")
+          (json/parse-string (json/generate-string response) true)
+          response)))
     (cancellable-call session-key
                       #(try
                          (log-http-request! url headers body {:session-key session-key :simulate-provider simulate-provider :timeout timeout} false)

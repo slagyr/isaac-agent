@@ -50,7 +50,6 @@ Feature: A System One model can be the dispatcher
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: a System One dispatcher picks the model from typed questions
     Given the following System One answers are queued:
       | question    | choice  | probability | noul |
