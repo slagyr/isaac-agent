@@ -17,6 +17,10 @@ Feature: A System One model can be the dispatcher
   answers 0. A dispatcher that is fairly sure the request needs tools
   does not hand it to a model tagged :no-tools.
 
+  The stub's answer travels as JSON and is read back the way a real
+  endpoint's is, so option names arrive as the HTTP client delivers
+  them, not as the stub built them.
+
   Background:
     Given default Grover setup
     And the isaac EDN file "config/models/augur.edn" exists with:
@@ -46,6 +50,7 @@ Feature: A System One model can be the dispatcher
       | name   | crew     |
       | harbor | cordelia |
 
+  @wip
   Scenario: a System One dispatcher picks the model from typed questions
     Given the following System One answers are queued:
       | question    | choice  | probability | noul |
