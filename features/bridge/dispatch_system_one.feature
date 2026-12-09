@@ -7,6 +7,16 @@ Feature: A System One model can be the dispatcher
   unsure answer falls back to the crew's model. Nothing about a dispatch
   is saved with the session; the answer goes to the log.
 
+  The wire format is the real one. A question's type is choice, noul or
+  score. A choice answer carries a probability for every option; the
+  chosen option's probability is the one that counts. A noul question is
+  a yes or no, and its answer is the probability of yes. In the tables
+  below, a choice row gives the option chosen and its probability (the
+  stub shares the rest among the other options in the request), and a
+  noul row gives the probability of yes. A noul question with no row
+  answers 0. A dispatcher that is fairly sure the request needs tools
+  does not hand it to a model tagged :no-tools.
+
   Background:
     Given default Grover setup
     And the isaac EDN file "config/models/augur.edn" exists with:
@@ -36,11 +46,13 @@ Feature: A System One model can be the dispatcher
       | name   | crew     |
       | harbor | cordelia |
 
+  @wip
   Scenario: a System One dispatcher picks the model from typed questions
     Given the following System One answers are queued:
-      | question  | choice  | probability |
-      | route     | scholar | 0.91        |
-      | requested | none    | 0.99        |
+      | question    | choice  | probability | noul |
+      | route       | scholar | 0.91        |      |
+      | requested   | none    | 0.99        |      |
+      | needs-tools |         |             | 0.93 |
     And the following model responses are queued:
       | type | content                   | model        |
       | text | Refactored the scheduler. | scholar-wire |
@@ -56,6 +68,8 @@ Feature: A System One model can be the dispatcher
       | questions.route.criteria.scholar | Slow and careful, for deep coding work |
       | questions.route.criteria.sprint  | Fast, for short questions              |
       | questions.requested.type         | choice                                 |
+      | questions.needs-tools.type       | noul                                   |
+      | questions.go-ahead.type          | noul                                   |
     And the log has entries matching:
       | level | event            | session | model   | probability |
       | :info | :dispatch/routed | harbor  | scholar | 0.91        |
@@ -119,3 +133,65 @@ Feature: A System One model can be the dispatcher
       | bulletin   | dispatch/ack | Handing this to scholar.  |
       | reply      |              | Refactored the scheduler. |
       | turn-end   |              |                           |
+
+  @wip
+  Scenario: a request that needs tools is not handed to a model tagged no-tools
+    Given the isaac EDN file "config/models/sprint.edn" exists with:
+      | path           | value                     |
+      | model          | sprint-wire               |
+      | provider       | grover                    |
+      | context-window | 16384                     |
+      | description    | Fast, for short questions |
+      | tags           | #{:no-tools}              |
+    And the isaac EDN file "config/crew/cordelia.edn" exists with:
+      | path                | value              |
+      | model               | scholar            |
+      | soul                | You are Cordelia   |
+      | dispatch.dispatcher | augur              |
+      | dispatch.candidates | [:sprint :scholar] |
+    And the following System One answers are queued:
+      | question    | choice | probability | noul |
+      | route       | sprint | 0.90        |      |
+      | requested   | none   | 0.99        |      |
+      | needs-tools |        |             | 0.93 |
+    And the following model responses are queued:
+      | type | content            | model        |
+      | text | The beacon is lit. | scholar-wire |
+    When the user sends "Is the beacon lit?" on session "harbor" via memory comm
+    Then LLM request 1 matches:
+      | key   | value        |
+      | model | scholar-wire |
+    And the log has entries matching:
+      | level | event              | session |
+      | :warn | :dispatch/fallback | harbor  |
+
+  @wip
+  Scenario: the same request with no need for tools goes to the no-tools model
+    Given the isaac EDN file "config/models/sprint.edn" exists with:
+      | path           | value                     |
+      | model          | sprint-wire               |
+      | provider       | grover                    |
+      | context-window | 16384                     |
+      | description    | Fast, for short questions |
+      | tags           | #{:no-tools}              |
+    And the isaac EDN file "config/crew/cordelia.edn" exists with:
+      | path                | value              |
+      | model               | scholar            |
+      | soul                | You are Cordelia   |
+      | dispatch.dispatcher | augur              |
+      | dispatch.candidates | [:sprint :scholar] |
+    And the following System One answers are queued:
+      | question    | choice | probability | noul |
+      | route       | sprint | 0.90        |      |
+      | requested   | none   | 0.99        |      |
+      | needs-tools |        |             | 0.04 |
+    And the following model responses are queued:
+      | type | content       | model       |
+      | text | Good morning. | sprint-wire |
+    When the user sends "Good morning" on session "harbor" via memory comm
+    Then LLM request 1 matches:
+      | key   | value       |
+      | model | sprint-wire |
+    And the log has entries matching:
+      | level | event            | session | model  | probability |
+      | :info | :dispatch/routed | harbor  | sprint | 0.9         |
