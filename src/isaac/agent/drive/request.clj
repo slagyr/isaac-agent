@@ -9,6 +9,9 @@
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]))
 
+(defn allows-effort? [model-cfg]
+  (get (or model-cfg {}) :allows-effort true))
+
 (defn build-chat-request [p {:keys [boot-files crew effort guidance model nonce origin preamble rules-text session-name skill-menu-text soul transcript tools sections]}]
   (let [prompt-out (api/build-prompt p {:boot-files      boot-files
                                         :sections        sections
@@ -107,7 +110,7 @@
                       ;; convenience accessors for storage helpers — same value, derived via session-store helper
                       :session-store   session-store*
                       :root            root
-                      :effort          (when (get (or model-cfg {}) :allows-effort true)
+                      :effort          (when (allows-effort? model-cfg)
                                          (:effort charge))
                       :allowed-tools   allowed-tools
                       :boot-files      boot-files

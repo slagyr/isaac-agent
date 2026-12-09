@@ -46,7 +46,6 @@ Feature: The dispatcher asks for effort only from models that accept it
       | model  | quick-wire |
       | effort | 1          |
 
-  @wip
   Scenario: a dispatcher model with allows-effort false is sent no effort
     Given the isaac EDN file "config/models/quick.edn" exists with:
       | path           | value      |
@@ -67,7 +66,6 @@ Feature: The dispatcher asks for effort only from models that accept it
       | level | event            | session | model   |
       | :info | :dispatch/routed | harbor  | scholar |
 
-  @wip
   Scenario: the fallback line carries the provider's message
     Given the following model responses are queued:
       | type  | content                           | model       |

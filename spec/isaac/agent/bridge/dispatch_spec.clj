@@ -237,6 +237,23 @@
     (should (clojure.string/includes? (#'sut/system-text {:guidance "Lighthouses are scholar work"} true)
                                       "8. Lighthouses are scholar work"))
     (should= false (clojure.string/includes? (#'sut/system-text {} true) "8.")))
+  (it "omits effort for a dispatcher that does not allow it"
+    (let [seen (atom :not-called)]
+      (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                    (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"
+                                :model-cfg {:allows-effort false}})
+                    api/chat (fn [_ prompt] (reset! seen (:effort prompt)) {:content "{\"model\":\"scholar\"}"})]
+        (route-with {})
+        (should= nil @seen))))
+  (it "logs the provider message when dispatch fails"
+    (log/capture-logs
+      (with-redefs [isaac.agent.config.resolve/resolve-crew-context
+                    (fn [& _] {:provider (responses/make "chatgpt" {}) :model "quick-wire"})
+                    api/chat (fn [& _] {:error :api-error :message "reasoning is not supported here"})]
+        (route-with {})
+        (should (some #(and (= :dispatch/fallback (:event %))
+                            (= "reasoning is not supported here" (:message %)))
+                      @log/captured-logs)))))
   (it "requests low effort on the dispatcher call"
     (let [seen (atom nil)]
       (with-redefs [isaac.agent.config.resolve/resolve-crew-context

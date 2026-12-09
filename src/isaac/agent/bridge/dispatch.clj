@@ -142,7 +142,7 @@
                           (and (#{"yes" :yes true} (:choice guard)) (> (:probability guard) 0.5)))
                        [:needs-tools :go-ahead])]
     (cond
-      (:error response) {:error (:error response)}
+      (:error response) {:error (:error response) :message (api/error-message response)}
       (and winner (>= (:probability winner) threshold) (contains? (set candidates) selected)
            (not (and guarded? (contains? (set (get-in request [:config :models selected :tags])) :no-tools))))
       {:model selected :probability (:probability winner) :answer answers
@@ -160,14 +160,15 @@
                                                              [:thinking-budget-max :think-mode :stateful :vision])))
         ack? (:ack dispatch)
         result (when-not system-one?
-                 (api/chat provider (assoc (api/build-prompt provider
+                 (api/chat provider (cond-> (api/build-prompt provider
                                    {:model (:model ctx) :soul (system-text dispatch (seq candidates))
                                     :transcript [{:type "message" :message {:role "user" :content (prompt request candidates ack?)}}]
-                                    :include-tool-batching-hint? false}) :effort 1)))]
+                                    :include-tool-batching-hint? false})
+                                   (turn-request/allows-effort? (:model-cfg ctx)) (assoc :effort 1))))]
     (if system-one?
       (system-one-answer request dispatch candidates ctx)
       (if (:error result)
-      {:error (:error result)}
+      {:error (:error result) :message (api/error-message result)}
       (let [{:keys [model reason ack]} (parse-answer (:content result))
             raw-answer (when (string? (:content result)) (subs (:content result) 0 (min 500 (count (:content result)))))
             ack (when ack? (or ack (when (and (seq candidates) model (contains? (set candidates) model))
@@ -239,7 +240,7 @@
       (do (log/warn :dispatch/fallback :session key :reason (:fallback result) :answer (:answer result) :probability (:probability result))
           (assoc request :dispatch-result {:fallback (:fallback result)}))
       (:error result)
-      (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :answer (:answer result))
+      (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :message (:message result) :answer (:answer result))
           (assoc request :dispatch-result {:fallback :error}))
       :else
       (do (log/info :dispatch/routed :session key :model (:model result)
@@ -293,7 +294,7 @@
                 (assoc request :dispatch-result {:fallback :timeout}))
 
             (:error result)
-            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :answer (:answer result))
+            (do (log/warn :dispatch/fallback :session key :reason :error :error (:error result) :message (:message result) :answer (:answer result))
                 (assoc request :dispatch-result {:fallback :error}))
 
             (:fallback result)
