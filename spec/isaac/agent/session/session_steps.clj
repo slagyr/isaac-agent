@@ -2772,8 +2772,10 @@
 (defn system-one-answers-queued [table]
   (grover/queue-system-one!
     (into {} (map (fn [row]
-                    (let [{:strs [question choice probability]} (zipmap (:headers table) row)]
-                      [(keyword question) {:choice choice :probability (Double/parseDouble probability)}])) (:rows table)))))
+                    (let [{:strs [question choice probability noul]} (zipmap (:headers table) row)]
+                      [(keyword question) (if (seq noul)
+                                            {:noul (Double/parseDouble noul)}
+                                            {:choice choice :probability (Double/parseDouble probability)})])) (:rows table)))))
 
 (defn system-one-request-matches [table]
   (await-turn!)

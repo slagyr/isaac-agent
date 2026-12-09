@@ -46,7 +46,6 @@ Feature: A System One model can be the dispatcher
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: a System One dispatcher picks the model from typed questions
     Given the following System One answers are queued:
       | question    | choice  | probability | noul |
@@ -134,7 +133,6 @@ Feature: A System One model can be the dispatcher
       | reply      |              | Refactored the scheduler. |
       | turn-end   |              |                           |
 
-  @wip
   Scenario: a request that needs tools is not handed to a model tagged no-tools
     Given the isaac EDN file "config/models/sprint.edn" exists with:
       | path           | value                     |
@@ -165,7 +163,6 @@ Feature: A System One model can be the dispatcher
       | level | event              | session |
       | :warn | :dispatch/fallback | harbor  |
 
-  @wip
   Scenario: the same request with no need for tools goes to the no-tools model
     Given the isaac EDN file "config/models/sprint.edn" exists with:
       | path           | value                     |

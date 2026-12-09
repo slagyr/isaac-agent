@@ -374,11 +374,33 @@
                 (embed-vectors body))
    :model (:model body)})
 
+(defn- system-one-response [body]
+  (let [questions (:questions body)
+        invalid (some (fn [[name question]]
+                        (when-not (#{"choice" "noul" "score"} (:type question)) name)) questions)]
+    (if invalid
+      {:error :api-error :status 400
+       :message (str "question \"" (clojure.core/name invalid) "\": type must be choice, noul, or score")}
+      (let [queued (or (first (swap-vals! system-one-answers* (constantly nil))) {})]
+        {:answers
+         (into {} (map (fn [[name {:keys [type criteria]}]]
+                         [name (case type
+                                 "noul" {:type "noul" :noul (or (get-in queued [name :noul]) 0)}
+                                 "choice" (when-let [{:keys [choice probability]} (get queued name)]
+                                            (let [others (remove #(= (clojure.core/name %) choice) (keys criteria))
+                                                  remainder (/ (- 1 probability) (max 1 (count others)))]
+                                              {:type "choice" :choice choice
+                                               :probabilities (assoc (zipmap (map clojure.core/name others) (repeat remainder))
+                                                                     choice probability)
+                                               :confidence probability}))
+                                 "score" (get queued name))])
+                       questions))}))))
+
 (defn post-json!
   [provider url headers body]
   (capture-provider-request! provider url headers body)
   (cond
-    (str/ends-with? url "/v1/systemone") {:answers (or (first (swap-vals! system-one-answers* (constantly nil))) {})}
+    (str/ends-with? url "/v1/systemone") (system-one-response body)
     (str/ends-with? url "/api/embed") (ollama-embed-json body)
     (str/ends-with? url "/embeddings") (embeddings-json body)
     :else

@@ -116,8 +116,8 @@
                                      [(keyword candidate) (or (get-in request [:config :models candidate :description]) "")]) candidates))}
    :requested {:type "choice" :instructions "Did the user tell the assistant to use this model for this turn?"
                :criteria (assoc (zipmap (map keyword candidates) (repeat "Explicitly requested for this turn")) :none "No model requested")}
-   :needs-tools {:type "yes-no" :instructions "Does this request need tools?"}
-   :go-ahead {:type "yes-no" :instructions "Does this request approve previously proposed work?"}})
+   :needs-tools {:type "noul" :instructions "Does this request need tools?"}
+   :go-ahead {:type "noul" :instructions "Does this request approve previously proposed work?"}})
 
 (defn- system-one-answer [request dispatch candidates ctx]
   (let [cfg (:provider-cfg ctx)
@@ -131,15 +131,17 @@
                                         (= "grover" (some-> ctx :model-cfg :provider name)) (assoc :simulate-provider "grover")))
         answers (:answers response)
         choice (fn [q] (let [answer (get answers q)]
-                         (when (and (map? answer) (number? (:probability answer))) answer)))
+                         (let [probability (get-in answer [:probabilities (:choice answer)])]
+                           (when (and (= "choice" (:type answer)) (number? probability))
+                             (assoc answer :probability probability)))))
         threshold (or (:min-probability dispatch) 0.4)
         requested (choice :requested)
         route (choice :route)
         winner (if (and requested (not= "none" (:choice requested))
                         (>= (:probability requested) threshold)) requested route)
         selected (:choice winner)
-        guarded? (some #(let [guard (choice %)]
-                          (and (#{"yes" :yes true} (:choice guard)) (> (:probability guard) 0.5)))
+        guarded? (some #(let [guard (get answers %)]
+                          (and (= "noul" (:type guard)) (number? (:noul guard)) (> (:noul guard) 0.5)))
                        [:needs-tools :go-ahead])]
     (cond
       (:error response) {:error (:error response) :message (api/error-message response)}
