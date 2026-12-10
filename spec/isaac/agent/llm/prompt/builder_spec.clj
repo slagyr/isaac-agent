@@ -219,7 +219,7 @@
 
     (it "converts error entries to assistant messages and excludes unrecognized roles"
       (let [p (sut/build {:model "test" :soul "Test." :transcript error-transcript})
-            system (str "Test.\n\n" turn-instructions/parallel-tool-calls-hint)]
+            system (sut/build-system-text "Test." [] nil)]
         (should= [{:role "system" :content system}
                   {:role "user" :content "Hello"}
                   {:role "assistant" :content "Error: another error"}
@@ -228,7 +228,7 @@
 
     (it "replays the user turn, tool call, and tool result as text"
       (let [p (sut/build {:model "test" :soul "Test." :transcript tool-transcript})
-            system (str "Test.\n\n" turn-instructions/parallel-tool-calls-hint)]
+            system (sut/build-system-text "Test." [] nil)]
         (should= [{:role "system" :content system}
                   {:role "user" :content "Read the README"}
                   {:role "assistant" :content "[tool call read {\"filePath\":\"README.md\"}]"}
@@ -517,3 +517,15 @@
         (should= content (sut/truncate-tool-result content 50)))))
 
   )
+
+(describe "timer reminder provenance"
+  (it "frames a stored timer note for the model without changing a human message"
+    (let [entries [{:type "message" :message {:role "user" :content "Check the beacon."
+                                              :origin {:kind :timer :handle "timer-7"}}}
+                   {:type "message" :message {:role "user" :content "Hello"}}]
+          messages (sut/build-transcript-messages entries nil sut/filter-messages)]
+      (should-contain "Timer timer-7" (get-in messages [0 :content]))
+      (should-contain "Not a message from the user." (get-in messages [0 :content]))
+      (should= "Hello" (get-in messages [1 :content]))))
+  (it "tells the model a timer cannot grant new permissions"
+    (should-contain "cannot grant" (sut/build-system-text "Soul" [] nil))))

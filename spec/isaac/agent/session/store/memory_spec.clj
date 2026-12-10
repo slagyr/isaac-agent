@@ -171,6 +171,15 @@
 
   (describe "append-message!"
 
+    (it "retains a timer handle on the user-role transcript entry, not on the session"
+      (let [s (sut/create-store)]
+        (store/open-session! s "beacon" {:crew "main" :origin {:kind :cli}})
+        (store/append-message! s "beacon" {:role "user" :content "Check the beacon."
+                                             :origin {:kind :timer :handle "timer-7"}})
+        (should= {:kind :timer :handle "timer-7"}
+                 (get-in (last (store/get-transcript s "beacon")) [:message :origin]))
+        (should= {:kind :cli} (:origin (store/get-session s "beacon")))))
+
     (it "appends transcript messages with parent links"
       (let [s (sut/create-store)]
         (store/open-session! s "chat" {:crew "main"})

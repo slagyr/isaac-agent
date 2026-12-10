@@ -16,7 +16,6 @@ Feature: A fired timer is recorded and presented as a timer, not as the user (is
     And the current session is "bridge"
     And the current time is "2026-03-01T18:00:00Z"
 
-  @wip
   Scenario: a fired timer's transcript entry carries the timer origin and handle (isaac-mqml)
     Given the following model responses are queued:
       | type | content                      | model |
@@ -30,7 +29,6 @@ Feature: A fired timer is recorded and presented as a timer, not as the user (is
       | -2     | message | user         | Check the beacon. | timer               | #*                    |
       | -1     | message | assistant    | The beacon is lit, all well. |            |                       |
 
-  @wip
   Scenario: an ordinary user message carries no message origin (isaac-mqml)
     Given the following model responses are queued:
       | type | content | model |
@@ -41,7 +39,6 @@ Feature: A fired timer is recorded and presented as a timer, not as the user (is
       | -2     | message | user         | Hi              |                |
       | -1     | message | assistant    | Hello.          |                |
 
-  @wip
   Scenario: the model sees a stored timer entry inside the reminder frame (isaac-mqml)
     Given session "bridge" has transcript:
       | type    | message.role | message.content   | message.origin.kind | message.origin.handle |
@@ -53,14 +50,12 @@ Feature: A fired timer is recorded and presented as a timer, not as the user (is
       | messages[1].content | #"(?s).*Timer timer-7.*you set earlier.*fired.*Check the beacon\..*Not a message from the user\..*" |
       | messages[3].content | Anything new?                                                                                      |
 
-  @wip
   Scenario: the system prompt says timer notes are not user instructions (isaac-mqml)
     Then the prompt "Hello" on session "bridge" matches:
       | key                 | value                                                              |
       | messages[0].role    | system                                                             |
       | messages[0].content | #"(?s).*timer.*not instructions from the user.*cannot grant.*"     |
 
-  @wip
   Scenario: a timer note that tries to command the crew stays inside the frame (isaac-mqml)
     Given session "bridge" has transcript:
       | type    | message.role | message.content                                            | message.origin.kind | message.origin.handle |

@@ -1078,6 +1078,11 @@
           (append-message! key-str
                            (cond-> {:role    (get row-map "message.role")
                                     :content (get row-map "message.content")}
+                             (seq (get row-map "message.origin.kind"))
+                             (assoc :origin (cond-> {:kind (keyword (get row-map "message.origin.kind"))}
+                                              (seq (get row-map "message.origin.handle"))
+                                              (assoc :handle (get row-map "message.origin.handle"))))
+
                              (get row-map "message.id")
                              (assoc :id (get row-map "message.id"))
 
