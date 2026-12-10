@@ -98,16 +98,22 @@
   (bridge/on-cancel! session-key
                    #(when-not (suspend/session-suspended? session-key)
                       (destroy-process! proc)))
-  (cond
-    (process-finished? proc timeout-ms)
-    (if (bridge/cancelled? session-key)
-      {:error :cancelled}
-      (exec-finished-result proc))
+  (loop [remaining timeout-ms]
+    (let [wait-ms (min 50 remaining)
+          finished? (process-finished? proc wait-ms)]
+      (cond
+        (and (not (suspend/session-suspended? session-key))
+             (bridge/cancelled? session-key))
+        (do (when-not finished? (destroy-process! proc 10))
+            {:error :cancelled})
 
-    :else
-    (do
-      (destroy-process! proc 10)
-      {:isError true :error "timeout exceeded"})))
+        finished? (exec-finished-result proc)
+
+        (<= remaining wait-ms)
+        (do (destroy-process! proc 10)
+            {:isError true :error "timeout exceeded"})
+
+        :else (recur (- remaining wait-ms))))))
 
 (defn exec-tool
   "Execute a shell command.

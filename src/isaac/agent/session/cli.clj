@@ -6,6 +6,7 @@
     [clojure.tools.cli :as tools-cli]
     [isaac.agent.config.runtime :as runtime]
     [isaac.agent.bridge.status :as bridge]
+    [isaac.agent.bridge.cancellation :as cancellation]
     [isaac.foundation.cli.api :as cli-api]
     [isaac.agent.cli.common :as cli-common]
     [isaac.foundation.cli.host :as host]
@@ -188,7 +189,7 @@
                          (:context-mode crew-cfg)
                          (get-in cfg [:defaults :crew :context-mode])
                          :full)]
-    {:name   (str session-name (when (store/in-flight? session-store (:id entry)) " ✈️"))
+    {:name   (str session-name (when (store/running-turn? session-store (:id entry)) " ✈️"))
      :age    (if-let [ms (age-ms (:updated-at entry))] (format-age ms) "-")
      :size   bytes
      :used   tokens
@@ -334,38 +335,42 @@
         (do (println (str "deleted: " session-id)) 0)
         (do (println (str "session not found: " session-id)) 1)))))
 
+(defn- cancel-session! [session-store session-id]
+  (when (store/request-cancel! session-store session-id)
+    ;; The local CLI may not share the server's process. The marker is the
+    ;; durable signal; when embedded, also interrupt its active tool hooks now.
+    (cancellation/cancel! session-id)
+    true))
+
+(defn- child-sessions [session-store parent]
+  (->> (store/list-sessions session-store)
+       (filter #(= parent (:parent %)))
+       (map :id)))
+
 (defn- run-cancel [opts session-id]
   (cond
     (str/blank? session-id)
-    (do
-      (println (str/join "\n" ["Usage: isaac sessions cancel <id>"
-                               ""
-                               "Stamp :cancelled on the session's in-progress turn marker. Fire-and-forget."]))
-      1)
-
+    (do (println (str/join "\n" ["Usage: isaac sessions cancel <id>"
+                                  ""
+                                  "Stamp :cancelled on the session's in-progress turn marker. Fire-and-forget."])) 1)
     :else
-    (let [{session-store :store} (install-cli! opts)
-          session (store/get-session session-store session-id)]
+    (let [{session-store :store} (install-cli! opts)]
       (cond
-        (nil? session)
+        (nil? (store/get-session session-store session-id))
         (do (println (str "session not found: " session-id)) 1)
 
-        (nil? (store/get-turn-marker session-store session-id))
+        (cancel-session! session-store session-id)
+        (do
+          (doseq [child (child-sessions session-store session-id)]
+            (cancel-session! session-store child))
+          (println (str "cancelled " session-id))
+          0)
+
+        :else
         (do
           (binding [*out* *err*]
             (println (str "cannot cancel idle session '" session-id "': no turn is in progress.")))
-          1)
-
-        :else
-        (if (store/request-cancel! session-store session-id)
-          (do
-            (println (str "cancelled " session-id))
-            0)
-          ;; A no-op write is an error exit, never a silent 0 (isaac-3mtu).
-          (do
-            (binding [*out* *err*]
-              (println (str "cannot cancel idle session '" session-id "': no turn is in progress.")))
-            1))))))
+          1)))))
 
 (defn- print-mutation-error! [message]
   (binding [*out* *err*]
@@ -533,8 +538,8 @@
                                  (filter #(if (:since opts) (and (:updated-at %) (not (neg? (compare (:updated-at %) (str/replace (:since opts) #"Z$" ""))))) true))
                                  (filter #(if (:until opts) (and (:updated-at %) (neg? (compare (:updated-at %) (str/replace (:until opts) #"Z$" "")))) true))
                                  (filter #(every? (fn [tag] (store/has-tag? % tag)) required-tags))
-                                 (filter #(if (:in-flight opts) (store/in-flight? session-store (:id %)) true))
-                                 (filter #(if (:not-in-flight opts) (not (store/in-flight? session-store (:id %))) true))
+                                 (filter #(if (:in-flight opts) (store/running-turn? session-store (:id %)) true))
+                                 (filter #(if (:not-in-flight opts) (not (store/running-turn? session-store (:id %))) true))
                                  (sort-by #(or (:key %) (:id %)))
                                  vec)
               color?        (effective-color? opts)]

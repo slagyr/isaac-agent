@@ -20,6 +20,16 @@
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/session.edn")))
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/current.ednl")))))))
 
+  (it "reads another process's turn marker for a sub-agent on a non-default crew"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [owner (sut/create-store test-dir)
+            cli (sut/create-store test-dir)]
+        (store/open-session! owner "deckhand" {:crew "scrapper" :parent "captain"})
+        (store/record-turn-marker! owner "deckhand" {:source :subagent})
+        (should (store/running-turn? cli "deckhand"))
+        (should (store/request-cancel! cli "deckhand"))
+        (should= true (:cancelled (store/get-turn-marker owner "deckhand"))))))
+
   (it "persists a title on open and update across store reloads"
     (let [mem (fs/mem-fs)]
       (nexus/-with-nexus {:fs mem}

@@ -233,7 +233,8 @@
         (realized? fut)
         {:outcome :done :value @fut}
 
-        @cancelled?
+        (or @cancelled? (and (not (suspend/session-suspended? session-key))
+                             (bridge/cancelled? session-key)))
         (do (future-cancel fut) {:outcome :cancelled})
 
         (>= (System/currentTimeMillis) deadline)

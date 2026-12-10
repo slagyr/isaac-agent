@@ -7,6 +7,7 @@
     [isaac.foundation.module.loader :as module-loader]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.session.spec-helper :as store-helper]
+    [isaac.agent.session.store.spi :as store]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.registry :as sut]
     [speclj.core :refer :all]))
@@ -241,6 +242,17 @@
       (let [result (sut/execute "outlasts" {} #{"outlasts"} nil {:timeout-ms 20})]
         (should-not (:isError result))
         (should= "finished" (:result result))))
+
+    (it "abandons a blocked tool when a different process cancels its turn marker"
+      (store-helper/with-memory-store
+        (let [ss (store/registered-store)]
+          (store/open-session! ss "remote-tool" {:crew "scrapper"})
+          (store/record-turn-marker! ss "remote-tool" {:source :subagent})
+          (sut/register! {:name "blocker" :handler (fn [_] (deref (promise)))})
+          (let [result (future (sut/execute "blocker" {"session_key" "remote-tool"} #{"blocker"} nil
+                                            {:timeout-ms 500}))]
+            (store/request-cancel! ss "remote-tool")
+            (should= {:error :cancelled} (deref result 1000 :spec-timed-out))))))
 
     (it "abandons and reports {:error :cancelled} for an in-flight call when the turn is cancelled"
       (bridge/clear!)

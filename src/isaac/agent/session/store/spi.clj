@@ -71,6 +71,14 @@
 (defn in-flight? [store session-id]
   (contains? (get-in @in-flight* [store :sessions] {}) session-id))
 
+(defn running-turn?
+  "Operator-visible activity, including a turn owned by another process.
+   The local reservation remains separate: only the owning process can release it."
+  [store session-id]
+  (or (in-flight? store session-id)
+      (let [marker (get-turn-marker store session-id)]
+        (and marker (not (:suspended marker))))))
+
 (defn in-flight-anywhere?
   "True when session-id is in flight in any store. For callers that hold no
    store reference, e.g. a cancel arriving from a comm."

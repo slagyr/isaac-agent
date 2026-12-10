@@ -1,6 +1,9 @@
 (ns isaac.agent.bridge.cancellation-spec
   (:require
     [isaac.foundation.logger :as log]
+    [isaac.foundation.fs :as fs]
+    [isaac.agent.session.store.sidecar :as sidecar]
+    [isaac.agent.session.store.impl-common :as common]
     [isaac.agent.bridge.cancellation :as sut]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.spec-helper :as helper]
@@ -27,6 +30,29 @@
       (nexus/-with-nexus {}
         (sut/end-turn! "abc" turn)
         (should-not (sut/cancelled? "abc")))))
+
+  (it "notices a cancellation stamped by a different process while a tool is running"
+    (helper/with-memory-store
+      (let [ss (store/registered-store)
+            turn (sut/begin-turn! "remote-child")]
+        (try
+          (store/open-session! ss "remote-child" {:crew "scrapper"})
+          (store/record-turn-marker! ss "remote-child" {:source :subagent})
+          (store/request-cancel! ss "remote-child")
+          (should (sut/cancelled? "remote-child"))
+          (finally (sut/end-turn! "remote-child" turn))))))
+
+  (it "checks the indexed session directly rather than scanning every session on each poll"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [ss (sidecar/create-store "/test/cancel-lookup")]
+          (store/open-session! ss "indexed-child" {:crew "scrapper"})
+          (store/register-store! ss)
+          (store/record-turn-marker! ss "indexed-child" {:source :subagent})
+          (store/request-cancel! ss "indexed-child")
+          (with-redefs [common/scan-session-dirs
+                        (fn [& _] (throw (ex-info "scanned all sessions" {})))]
+            (should (sut/cancelled? "indexed-child")))))))
 
   (it "logs cancel applied with hook count for an active turn"
     (let [turn (nexus/-with-nexus {}

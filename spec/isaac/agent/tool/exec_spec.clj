@@ -6,6 +6,7 @@
     [isaac.foundation.config.env :as env]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.session.spec-helper :as helper]
+    [isaac.agent.session.store.spi :as store]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.exec :as sut]
     [isaac.agent.tool.support :as support]
@@ -195,7 +196,7 @@
                      sut/read-process-output (fn [_] "ok\n")
                      sut/process-exit-value (fn [_] 0)]
         (should= "ok" (:result (sut/exec-tool {"command" "pwd" "timeout" "bogus"}))))
-      (should= [30000] @polls)))
+      (should= [50] @polls)))
 
   (it "returns an error when process startup throws"
     (let [result (with-redefs [sut/start-process (fn [_] (throw (ex-info "boom" {})))]
@@ -220,14 +221,14 @@
       (should (:isError result))
       (should (re-find #"(?i)timeout" (:error result)))))
 
-  (it "waits once for the requested timeout window before timing out"
+  (it "polls for remote cancellation within the requested timeout window"
     (let [polls  (atom [])
           result (with-redefs [sut/start-process (fn [_] ::proc)
                                 sut/process-finished? (fn [_ wait-ms] (swap! polls conj wait-ms) false)
                                 sut/destroy-process! (fn [& _] nil)]
                     (sut/exec-tool {"command" "ignored" "timeout" 75}))]
       (should (:isError result))
-      (should= [75] @polls)))
+      (should= [50 25] @polls)))
 
   (it "uses shortened cleanup grace on timeout"
     (let [destroyed (atom false)
@@ -240,6 +241,21 @@
                       (sut/exec-tool {"command" "ignored" "timeout" 1}))]
       (should (:isError result))
       (should= 10 @grace-ms)))
+
+  (it "stops a process when another process stamps its turn marker"
+    (let [ss (store/registered-store)
+          stopped (atom false)]
+      (store/open-session! ss "remote-exec" {:crew "scrapper"})
+      (store/record-turn-marker! ss "remote-exec" {:source :subagent})
+      (let [result (with-redefs [sut/start-process (fn [_] ::proc)
+                                 sut/process-finished? (fn [_ wait-ms]
+                                                         (should (<= wait-ms 50))
+                                                         (store/request-cancel! ss "remote-exec")
+                                                         @stopped)
+                                 sut/destroy-process! (fn [& _] (reset! stopped true))]
+                     (sut/exec-tool {"command" "ignored" "session_key" "remote-exec" "timeout" 1000}))]
+        (should @stopped)
+        (should= :cancelled (:error result)))))
 
   (it "returns cancelled when the session is cancelled mid-command"
     (let [turn       (bridge/begin-turn! "exec-cancel")

@@ -3,9 +3,11 @@
     [cheshire.core :as json]
     [isaac.foundation.fs :as fs]
     [isaac.agent.session.cli :as sut]
+    [isaac.agent.bridge.cancellation :as cancellation]
     [isaac.agent.session.context :as session-ctx]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.sidecar :as sidecar]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.builtin :as builtin]
     [isaac.agent.tool.memory :as memory]
@@ -264,6 +266,82 @@
           marker (store/get-turn-marker (store/registered-store) "engine-room")]
       (should-contain "cancelled engine-room" out)
       (should= true (:cancelled marker))))
+
+  (it "reports an active sub-agent as cancellable by its own session id"
+    (helper/create-session! "/test/sessions" "deckhand" {:crew "scrapper" :parent "captain"})
+    (store/record-turn-marker! (store/registered-store) "deckhand" {:source :subagent})
+    (let [out (with-out-str
+                (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "deckhand"]})))]
+      (should-contain "cancelled deckhand" out)
+      (should= true (:cancelled (store/get-turn-marker (store/registered-store) "deckhand")))))
+
+  (it "stops the child turns of a running session on another crew"
+    (helper/create-session! "/test/sessions" "captain" {:crew "main"})
+    (helper/create-session! "/test/sessions" "deckhand" {:crew "scrapper" :parent "captain"})
+    (store/record-turn-marker! (store/registered-store) "captain" {:source :cli})
+    (store/record-turn-marker! (store/registered-store) "deckhand" {:source :subagent})
+    (let [interrupted (atom [])
+          parent-turn (cancellation/begin-turn! "captain")
+          child-turn  (cancellation/begin-turn! "deckhand")]
+      (try
+        (cancellation/on-cancel! "deckhand" #(swap! interrupted conj "deckhand"))
+        (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "captain"]})))
+        (should= true (:cancelled (store/get-turn-marker (store/registered-store) "deckhand")))
+        (should= ["deckhand"] @interrupted)
+        (finally
+          (cancellation/end-turn! "captain" parent-turn)
+          (cancellation/end-turn! "deckhand" child-turn)))))
+
+  (it "interrupts a running turn's tool loop without waiting for it to finish"
+    (helper/create-session! "/test/sessions" "nightwatch" {:crew "scrapper"})
+    (store/record-turn-marker! (store/registered-store) "nightwatch" {:source :cron})
+    (let [interrupted (atom false)
+          turn (cancellation/begin-turn! "nightwatch")]
+      (try
+        (cancellation/on-cancel! "nightwatch" #(reset! interrupted true))
+        (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "nightwatch"]})))
+        (should @interrupted)
+        (finally (cancellation/end-turn! "nightwatch" turn)))))
+
+  (it "lists a durable turn on a non-default crew even without a local reservation"
+    (helper/create-session! "/test/sessions" "nightwatch" {:crew "scrapper"})
+    (store/record-turn-marker! (store/registered-store) "nightwatch" {:source :cron})
+    (let [out (with-out-str
+                (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list" "--in-flight"]})))]
+      (should-contain "nightwatch" out)))
+
+  (it "cancels a non-default crew's turn from a freshly opened CLI store"
+    (helper/create-session! "/test/sessions" "dawn-watch" {:crew "scrapper"})
+    (let [owner (store/registered-store)]
+      (store/record-turn-marker! owner "dawn-watch" {:source :hail})
+      (store/register-store! (sidecar/create-store "/test/sessions"))
+      (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "dawn-watch"]})))
+      (should= true (:cancelled (store/get-turn-marker owner "dawn-watch")))))
+
+  (it "lists a remote crew turn from a freshly opened CLI store"
+    (helper/create-session! "/test/sessions" "remote-hail" {:crew "scrapper"})
+    (store/record-turn-marker! (store/registered-store) "remote-hail" {:source :hail})
+    (store/register-store! (sidecar/create-store "/test/sessions"))
+    (let [out (with-out-str
+                (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list" "--in-flight"]})))]
+      (should-contain "remote-hail" out)))
+
+  (it "an idle session is absent from the remote in-flight listing"
+    (helper/create-session! "/test/sessions" "idle-harbor" {:crew "scrapper"})
+    (store/register-store! (sidecar/create-store "/test/sessions"))
+    (let [out (with-out-str
+                (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list" "--in-flight"]})))]
+      (should-not-contain "idle-harbor" out)))
+
+  (it "cancels a crew child through a freshly opened CLI store"
+    (helper/create-session! "/test/sessions" "captain" {:crew "main"})
+    (helper/create-session! "/test/sessions" "deckhand" {:crew "scrapper" :parent "captain"})
+    (let [owner (store/registered-store)]
+      (store/record-turn-marker! owner "captain" {:source :cli})
+      (store/record-turn-marker! owner "deckhand" {:source :subagent})
+      (store/register-store! (sidecar/create-store "/test/sessions"))
+      (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "captain"]})))
+      (should= true (:cancelled (store/get-turn-marker owner "deckhand")))))
 
   (it "refuses to cancel an idle session with exit 1 instead of a silent no-op"
     (helper/create-session! "/test/sessions" "engine-room" {:crew "scrapper"})

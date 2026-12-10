@@ -67,6 +67,21 @@
         (store/clear-in-flight! s "k1")
         (should= false (store/in-flight? s "k1"))))
 
+    (it "recognizes another process's durable markers for any crew"
+      (let [s (memory/create-store)]
+        (store/open-session! s "crew-turn" {:crew "scrapper"})
+        (store/record-turn-marker! s "crew-turn" {:source :hail})
+        (should (store/running-turn? s "crew-turn"))
+        (should= [] (store/in-flight-sessions s))
+        (store/clear-turn-marker! s "crew-turn")
+        (should-not (store/running-turn? s "crew-turn"))))
+
+    (it "does not report a suspended turn as running to an operator"
+      (let [s (memory/create-store)]
+        (store/open-session! s "weather-parked" {:crew "scrapper"})
+        (store/record-turn-marker! s "weather-parked" {:source :cron :suspended true})
+        (should-not (store/running-turn? s "weather-parked"))))
+
     (it "tracks in-flight counts by crew"
       (let [s (memory/create-store)]
         (store/open-session! s "k1" {:crew "main"})
