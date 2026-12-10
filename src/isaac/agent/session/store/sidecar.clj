@@ -8,6 +8,7 @@
   (:require
     [isaac.foundation.fs :as fs]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.running :as running]
     [isaac.agent.session.store.impl-common :as c]
     [isaac.agent.tool.memory :as memory])
   (:import
@@ -142,7 +143,7 @@
 
 ;; region ----- Store type -----
 
-(deftype SidecarSessionStore [root fs]
+(deftype SidecarSessionStore [root fs claims]
   store/SessionStore
   (open-session! [_ name opts]
     (create-session! root name opts fs))
@@ -191,6 +192,20 @@
     (c/clear-turn-marker!* root session-id fs))
   (get-turn-marker [_ session-id]
     (c/get-turn-marker* root session-id fs))
+  (claim-running-turn! [_ session-id crew turn-id]
+    (when-let [entry (running/claim! root session-id crew turn-id fs)]
+      (swap! claims assoc session-id (:turn-id entry))
+      true))
+  (clear-running-turn! [_ session-id]
+    (when-let [turn-id (get @claims session-id)]
+      (running/clear! root session-id turn-id fs)
+      (swap! claims dissoc session-id)))
+  (running-turn-entry [_ session-id]
+    (running/entry root session-id fs))
+  (running-turn-entries [_]
+    (running/entries root fs))
+  (prune-running-turns! [_]
+    (running/prune! root fs))
   (get-cancellation-marker [_ session-id]
     (c/get-cancellation-marker* root session-id fs))
   (turn-markers [_]
@@ -210,7 +225,7 @@
   ([root]
    (create-store root (runtime-fs!)))
   ([root fs*]
-   (->SidecarSessionStore root fs*)))
+   (->SidecarSessionStore root fs* (atom {}))))
 
 (store/register-factory! :ednl-dir #'create-store)
 (store/register-factory! :jsonl-edn-sidecar #'create-store)

@@ -40,6 +40,11 @@
   (get-turn-marker [this session-id])
   ;; Polling path: a missing id must not walk every session directory.
   (get-cancellation-marker [this session-id])
+  (claim-running-turn! [this session-id crew turn-id])
+  (clear-running-turn! [this session-id])
+  (running-turn-entry [this session-id])
+  (running-turn-entries [this])
+  (prune-running-turns! [this])
   (turn-markers [this])
   (default-session [this crew opts])
   (repair-transcript! [this session-id])
@@ -58,8 +63,10 @@
 
 (defonce ^:private in-flight* (atom {}))
 
-(defn mark-in-flight! [store session-id]
-  (let [session-id (name->id session-id)
+(defn mark-in-flight!
+  ([store session-id] (mark-in-flight! store session-id nil))
+  ([store session-id turn-id]
+   (let [session-id (name->id session-id)
         crew-name (:crew (get-session store session-id))
         [old new] (swap-vals! in-flight*
                               update store
@@ -69,11 +76,17 @@
                                   (if (contains? sessions session-id)
                                     state
                                     (assoc state :sessions (assoc sessions session-id crew-name))))))]
-    (and (not (contains? (get-in old [store :sessions] {}) session-id))
-         (contains? (get-in new [store :sessions] {}) session-id))))
+    (if (and (not (contains? (get-in old [store :sessions] {}) session-id))
+               (contains? (get-in new [store :sessions] {}) session-id))
+      (if (claim-running-turn! store session-id crew-name turn-id)
+        true
+        (do (swap! in-flight* update-in [store :sessions] dissoc session-id) false))
+      false))))
 
 (defn clear-in-flight! [store session-id]
   (let [session-id (name->id session-id)]
+    (when (contains? (get-in @in-flight* [store :sessions] {}) session-id)
+      (clear-running-turn! store session-id))
     (swap! in-flight*
            update store
            (fn [state]
@@ -88,9 +101,10 @@
   "Operator-visible activity, including a turn owned by another process.
    The local reservation remains separate: only the owning process can release it."
   [store session-id]
-  (or (in-flight? store session-id)
-      (let [marker (get-turn-marker store session-id)]
-        (and marker (not (:suspended marker))))))
+  (boolean (running-turn-entry store (name->id session-id))))
+
+(defn running-turn-ids [store]
+  (into #{} (keep :session) (running-turn-entries store)))
 
 (defn in-flight-anywhere?
   "True when session-id is in flight in any store. For callers that hold no

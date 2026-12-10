@@ -246,6 +246,7 @@
         window-ms  (or resume-window-ms
                        (get-in cfg [:turn-resume-window-ms])
                        default-resume-window-ms)
+        _          (store/prune-running-turns! session-store)
         markers    (vec (store/turn-markers session-store))
         opts       {:session-store session-store
                     :root          root

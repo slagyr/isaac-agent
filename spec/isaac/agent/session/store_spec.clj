@@ -67,11 +67,11 @@
         (store/clear-in-flight! s "k1")
         (should= false (store/in-flight? s "k1"))))
 
-    (it "recognizes another process's durable markers for any crew"
+    (it "keeps durable markers for resume without reporting them as live"
       (let [s (memory/create-store)]
         (store/open-session! s "crew-turn" {:crew "scrapper"})
         (store/record-turn-marker! s "crew-turn" {:source :hail})
-        (should (store/running-turn? s "crew-turn"))
+        (should-not (store/running-turn? s "crew-turn"))
         (should= [] (store/in-flight-sessions s))
         (store/clear-turn-marker! s "crew-turn")
         (should-not (store/running-turn? s "crew-turn"))))

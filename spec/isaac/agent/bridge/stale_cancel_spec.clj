@@ -2,6 +2,7 @@
   (:require
     [isaac.agent.bridge.cancellation :as bridge-cancel]
     [isaac.agent.bridge.core :as bridge]
+    [isaac.agent.bridge.suspend :as bridge-suspend]
     [isaac.agent.charge :as charge]
     [isaac.agent.drive.turn :as single-turn]
     [isaac.agent.session.spec-helper :as helper]
@@ -33,6 +34,50 @@
         (helper/create-session! (nexus/get :root) "late-cancel" {:crew "main"})
         (example)))
     (bridge-cancel/clear!))
+
+  (it "clears the running entry after a completed turn"
+    (let [ss (store/registered-store)
+          seen (atom nil)]
+      (dispatch-with-turn! "late-cancel"
+                           (fn [_]
+                             (reset! seen (store/running-turn? ss "late-cancel"))
+                             {:message {:role "assistant" :content "ok"}}))
+      (should= true @seen)
+      (should-not (store/running-turn? ss "late-cancel"))))
+
+  (it "clears the running entry after a failed turn"
+    (let [ss (store/registered-store)
+          seen (atom nil)]
+      (should-throw Exception
+        (dispatch-with-turn! "late-cancel"
+                             (fn [_]
+                               (reset! seen (store/running-turn? ss "late-cancel"))
+                               (throw (Exception. "provider failed")))))
+      (should= true @seen)
+      (should-not (store/running-turn? ss "late-cancel"))))
+
+  (it "removes the running entry when the turn is cancelled"
+    (let [ss (store/registered-store)
+          seen (atom nil)]
+      (dispatch-with-turn! "late-cancel"
+                           (fn [_]
+                             (reset! seen (store/running-turn? ss "late-cancel"))
+                             (bridge-cancel/cancel! "late-cancel")
+                             (bridge-cancel/cancelled-result)))
+      (should= true @seen)
+      (should-not (store/running-turn? ss "late-cancel"))))
+
+  (it "removes the running entry when the turn is suspended"
+    (let [ss (store/registered-store)
+          seen (atom nil)]
+      (dispatch-with-turn! "late-cancel"
+                           (fn [_]
+                             (reset! seen (store/running-turn? ss "late-cancel"))
+                             (store/record-turn-marker! ss "late-cancel" {:source :cli :suspended true :retry-at "2099-01-01T00:00:00Z"})
+                             (bridge-suspend/suspended-result)))
+      (should= true @seen)
+      (should-not (store/running-turn? ss "late-cancel"))
+      (should= true (:suspended (store/get-turn-marker ss "late-cancel")))))
 
   (it "drops a cancel that lands after the turn ends but before the session is released"
     (dispatch-with-turn! "late-cancel"

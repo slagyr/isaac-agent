@@ -292,6 +292,8 @@
   (it "stops the child turns of a running session on another crew"
     (helper/create-session! "/test/sessions" "captain" {:crew "main"})
     (helper/create-session! "/test/sessions" "deckhand" {:crew "scrapper" :parent "captain"})
+    (store/mark-in-flight! (store/registered-store) "captain")
+    (store/mark-in-flight! (store/registered-store) "deckhand")
     (store/record-turn-marker! (store/registered-store) "captain" {:source :cli})
     (store/record-turn-marker! (store/registered-store) "deckhand" {:source :subagent})
     (let [interrupted (atom [])
@@ -301,13 +303,14 @@
         (cancellation/on-cancel! "deckhand" #(swap! interrupted conj "deckhand"))
         (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "captain"]})))
         (should= true (:cancelled (store/get-turn-marker (store/registered-store) "deckhand")))
-        (should= ["deckhand"] @interrupted)
+        (should= ["deckhand"] (distinct @interrupted))
         (finally
           (cancellation/end-turn! "captain" parent-turn)
           (cancellation/end-turn! "deckhand" child-turn)))))
 
   (it "interrupts a running turn's tool loop without waiting for it to finish"
     (helper/create-session! "/test/sessions" "nightwatch" {:crew "scrapper"})
+    (store/mark-in-flight! (store/registered-store) "nightwatch")
     (store/record-turn-marker! (store/registered-store) "nightwatch" {:source :cron})
     (let [interrupted (atom false)
           turn (cancellation/begin-turn! "nightwatch")]
@@ -317,12 +320,38 @@
         (should @interrupted)
         (finally (cancellation/end-turn! "nightwatch" turn)))))
 
+  (it "lists 2,000 sessions from one running-folder read without per-session marker reads"
+    (let [fs* (nexus/get :fs)
+          s (store/registered-store)]
+      (doseq [i (range 2000)]
+        (helper/create-session! "/test/sessions" (str "deck-" i) {:crew "main"}))
+      (store/mark-in-flight! s "deck-42")
+      (let [reads (atom [])
+            slurp* fs/slurp
+            out (with-redefs [fs/slurp (fn [fs path & opts]
+                                        (swap! reads conj path)
+                                        (apply slurp* fs path opts))]
+                  (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list" "--in-flight"]}))))]
+        (should-contain "deck-42" out)
+        (should-not-contain "deck-43" out)
+        (should= 1 (count (filter #(clojure.string/includes? % "/.running/") @reads)))
+        (should-not (some #(clojure.string/ends-with? % "/turn.edn") @reads)))))
+
   (it "lists a durable turn on a non-default crew even without a local reservation"
     (helper/create-session! "/test/sessions" "nightwatch" {:crew "scrapper"})
+    (store/mark-in-flight! (store/registered-store) "nightwatch")
     (store/record-turn-marker! (store/registered-store) "nightwatch" {:source :cron})
     (let [out (with-out-str
                 (should= 0 (sut/run-fn {:home "/test" :_raw-args ["list" "--in-flight"]})))]
       (should-contain "nightwatch" out)))
+
+  (it "does not signal a remote turn in this process when cancelling its durable marker"
+    (helper/create-session! "/test/sessions" "remote-hail" {:crew "scrapper"})
+    (let [s (store/registered-store)]
+      (store/record-turn-marker! s "remote-hail" {:source :hail})
+      (with-redefs [cancellation/cancel! (fn [_] (throw (ex-info "signalled the wrong process" {})))]
+        (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "remote-hail"]}))))
+      (should= true (:cancelled (store/get-turn-marker s "remote-hail")))))
 
   (it "cancels a non-default crew's turn from a freshly opened CLI store"
     (helper/create-session! "/test/sessions" "dawn-watch" {:crew "scrapper"})
@@ -334,6 +363,7 @@
 
   (it "lists a remote crew turn from a freshly opened CLI store"
     (helper/create-session! "/test/sessions" "remote-hail" {:crew "scrapper"})
+    (store/mark-in-flight! (store/registered-store) "remote-hail")
     (store/record-turn-marker! (store/registered-store) "remote-hail" {:source :hail})
     (store/register-store! (sidecar/create-store "/test/sessions"))
     (let [out (with-out-str

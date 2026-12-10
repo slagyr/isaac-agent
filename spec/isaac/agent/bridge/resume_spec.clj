@@ -14,6 +14,7 @@
     [isaac.agent.resource-pool :as pool]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.sidecar :as sidecar]
     [isaac.agent.spec-helper :as foundation-helper]
     [isaac.agent.turn.queue :as queue]
     [isaac.agent.turn.worker :as worker]
@@ -45,6 +46,21 @@
       (should= 0 (:markers entry))
       (should= 0 (:requeued entry))
       (should= 0 (:dropped entry))))
+
+  (it "prunes a dead owner's entry before the durable marker resume scan"
+    (let [fs* (nexus/get :fs)
+          owner (sidecar/create-store test-root fs*)
+          path (str test-root "/sessions/.running/logbook.edn")]
+      (store/open-session! owner "logbook" {:crew "main"})
+      (fs/mkdirs fs* (str test-root "/sessions/.running"))
+      (fs/spit fs* path (pr-str {:session "logbook" :pid 999999999
+                                :host (.getHostName (java.net.InetAddress/getLocalHost))}))
+      (store/record-turn-marker! owner "logbook" {:source :cli :session-id "logbook"
+                                                   :started-at "2026-04-21T09:59:30Z"})
+      (sut/resume-interrupted-turns! {:session-store owner :root test-root :cfg {}
+                                      :now (Instant/parse "2026-04-21T10:00:00Z")})
+      (should-not (fs/exists? fs* path))
+      (should= 1 (count (binding [queue/*root* test-root] (queue/list-held))))))
 
   (it "requeues a crashed running turn under its original id when no marker exists"
     (helper/create-session! test-root "logbook")

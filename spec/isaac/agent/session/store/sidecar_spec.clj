@@ -53,6 +53,142 @@
             (should (store/in-flight-anywhere? "Quiet Llama"))
             (finally (store/clear-in-flight! s "quiet-llama")))))))
 
+  (it "publishes a claimed turn to a second store and removes it on release"
+    (let [mem (fs/mem-fs)
+          path (str test-dir "/sessions/.running/deckhand.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (let [owner (sut/create-store test-dir)
+              reader (sut/create-store test-dir)]
+          (store/open-session! owner "deckhand" {:crew "scrapper"})
+          (try
+            (should (store/mark-in-flight! owner "deckhand" "turn-7"))
+            (should= "turn-7" (:turn-id (read-string (fs/slurp mem path))))
+            (should (fs/exists? mem path))
+            (should= #{:session :crew :pid :host :started-at :turn-id}
+                     (set (keys (read-string (fs/slurp mem path)))))
+            (should (store/running-turn? reader "deckhand"))
+            (should= #{"deckhand"} (set (store/running-turn-ids reader)))
+            (finally (store/clear-in-flight! owner "deckhand")))
+          (should-not (fs/exists? mem path))
+          (should-not (store/running-turn? reader "deckhand"))))))
+
+  (it "a turn with no request id still owns a running entry"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [owner (sut/create-store test-dir)]
+        (store/open-session! owner "deckhand" {:crew "scrapper"})
+        (store/mark-in-flight! owner "deckhand")
+        (should (some? (:turn-id (store/running-turn-entry owner "deckhand"))))
+        (store/clear-in-flight! owner "deckhand"))))
+
+  (it "a stale local claim cannot delete a later claim from this process"
+    (let [mem (fs/mem-fs)
+          path (str test-dir "/sessions/.running/deckhand.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (let [first-owner (sut/create-store test-dir)
+              next-owner (sut/create-store test-dir)]
+          (store/open-session! first-owner "deckhand" {:crew "scrapper"})
+          (store/mark-in-flight! first-owner "deckhand" "first-turn")
+          (fs/delete mem path)
+          (should (store/mark-in-flight! next-owner "deckhand" "next-turn"))
+          (store/clear-in-flight! first-owner "deckhand")
+          (should= "next-turn" (:turn-id (store/running-turn-entry next-owner "deckhand")))
+          (store/clear-in-flight! next-owner "deckhand")))))
+
+  (it "does not let a second process claim or clear another owner's running turn"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [owner (sut/create-store test-dir)
+            other (sut/create-store test-dir)]
+        (store/open-session! owner "deckhand" {:crew "scrapper"})
+        (try
+          (should (store/mark-in-flight! owner "deckhand"))
+          (should-not (store/mark-in-flight! other "deckhand"))
+          (store/clear-in-flight! other "deckhand")
+          (should (store/running-turn? other "deckhand"))
+          (finally (store/clear-in-flight! owner "deckhand"))))))
+
+  (it "keeps the running entry until the matching turn has finished"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [owner (sut/create-store test-dir)]
+        (store/open-session! owner "deckhand" {:crew "scrapper"})
+        (store/mark-in-flight! owner "deckhand")
+        (store/record-turn-marker! owner "deckhand" {:source :hail})
+        (store/clear-turn-marker! owner "deckhand")
+        (should (store/running-turn? owner "deckhand"))
+        (store/clear-in-flight! owner "deckhand")
+        (should-not (store/running-turn? owner "deckhand")))))
+
+  (it "does not overwrite an existing entry when two owners race"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [owner (sut/create-store test-dir)
+            other (sut/create-store test-dir)]
+        (store/open-session! owner "deckhand" {:crew "scrapper"})
+        (should (store/mark-in-flight! owner "deckhand"))
+        (try
+          (should-not (store/mark-in-flight! other "deckhand"))
+          (should= "scrapper" (:crew (store/running-turn-entry other "deckhand")))
+          (finally (store/clear-in-flight! owner "deckhand"))))))
+
+  (it "does not treat a live process with an expired pid as its owner"
+    (let [mem (fs/mem-fs)
+          target (str test-dir "/sessions/.running/deckhand.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (let [owner (sut/create-store test-dir)]
+          (store/open-session! owner "deckhand" {:crew "scrapper"})
+          (store/mark-in-flight! owner "deckhand")
+          (let [entry (read-string (fs/slurp mem target))]
+            (fs/spit mem target (pr-str (assoc entry :pid 999999999)))
+            (should-not (store/running-turn? owner "deckhand"))
+            (store/clear-in-flight! owner "deckhand")
+            (should (fs/exists? mem target)))))))
+
+  (it "does not reclaim a dead owner's entry during a live claim until boot cleanup"
+    (let [mem (fs/mem-fs)
+          target (str test-dir "/sessions/.running/deckhand.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (let [owner (sut/create-store test-dir)]
+          (store/open-session! owner "deckhand" {:crew "scrapper"})
+          (fs/mkdirs mem (str test-dir "/sessions/.running"))
+          (fs/spit mem target (pr-str {:session "deckhand" :pid 999999999
+                                       :host (.getHostName (java.net.InetAddress/getLocalHost))}))
+          (should-not (store/mark-in-flight! owner "deckhand"))
+          (store/prune-running-turns! owner)
+          (should (store/mark-in-flight! owner "deckhand"))
+          (store/clear-in-flight! owner "deckhand")))))
+
+  (it "does not erase a newly claimed turn while pruning a stale listing"
+    (let [mem (fs/mem-fs)
+          path (str test-dir "/sessions/.running/deckhand.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (let [owner (sut/create-store test-dir)
+              original-slurp fs/slurp
+              original-delete fs/delete
+              reads (atom 0)]
+          (store/open-session! owner "deckhand" {:crew "scrapper"})
+          (fs/mkdirs mem (str test-dir "/sessions/.running"))
+          (fs/spit mem path (pr-str {:session "deckhand" :pid 999999999
+                                     :host (.getHostName (java.net.InetAddress/getLocalHost))}))
+          (with-redefs [fs/slurp (fn [fs* target & opts]
+                                   (when (and (= target path) (= 3 (swap! reads inc)))
+                                     (original-delete fs* path)
+                                     (store/mark-in-flight! owner "deckhand" "new-turn"))
+                                   (apply original-slurp fs* target opts))]
+            (store/prune-running-turns! owner))
+          (should= "new-turn" (:turn-id (store/running-turn-entry owner "deckhand")))
+          (store/clear-in-flight! owner "deckhand")))))
+
+  (it "ignores a dead local pid and prunes it at boot"
+    (let [mem (fs/mem-fs)
+          path (str test-dir "/sessions/.running/ghost.edn")]
+      (nexus/-with-nexus {:fs mem}
+        (fs/mkdirs mem (str test-dir "/sessions/.running"))
+        (fs/spit mem path (pr-str {:session "ghost" :pid 999999999 :host
+                                   (.getHostName (java.net.InetAddress/getLocalHost))}))
+        (let [reader (sut/create-store test-dir)]
+          (should-not (store/running-turn? reader "ghost"))
+          (should= #{} (store/running-turn-ids reader))
+          (store/prune-running-turns! reader)
+          (should-not (fs/exists? mem path))))))
+
   (it "uses the installed runtime fs without binding a thread-local fs"
     (let [mem (fs/mem-fs)]
       (nexus/-with-nexus {:fs mem}
@@ -62,11 +198,12 @@
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/session.edn")))
           (should (fs/exists? mem (str test-dir "/sessions/main/friday-debug/current.ednl")))))))
 
-  (it "reads another process's turn marker for a sub-agent on a non-default crew"
+  (it "reads another process's running entry for a sub-agent on a non-default crew"
     (nexus/-with-nexus {:fs (fs/mem-fs)}
       (let [owner (sut/create-store test-dir)
             cli (sut/create-store test-dir)]
         (store/open-session! owner "deckhand" {:crew "scrapper" :parent "captain"})
+        (store/mark-in-flight! owner "deckhand")
         (store/record-turn-marker! owner "deckhand" {:source :subagent})
         (should (store/running-turn? cli "deckhand"))
         (should (store/request-cancel! cli "deckhand"))

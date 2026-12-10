@@ -175,7 +175,7 @@
           tally)
       tally)))
 
-(defn- session->row [entry context-window session-store cfg]
+(defn- session->row [entry context-window running-ids cfg]
   (let [bytes  (transcript-size-bytes entry)
         tokens (row-tokens entry bytes)
         pct    (if (pos? context-window)
@@ -189,7 +189,7 @@
                          (:context-mode crew-cfg)
                          (get-in cfg [:defaults :crew :context-mode])
                          :full)]
-    {:name   (str session-name (when (store/running-turn? session-store (:id entry)) " ✈️"))
+    {:name   (str session-name (when (contains? running-ids (:id entry)) " ✈️"))
      :age    (if-let [ms (age-ms (:updated-at entry))] (format-age ms) "-")
      :size   bytes
      :used   tokens
@@ -246,14 +246,14 @@
         model-cfg (get-in cfg [:models model-id])]
     (or (:context-window model-cfg) 32768)))
 
-(defn- print-session-table [sessions cfg crew-filter color?]
-  (let [session-store (or (store/registered-store) (nexus/get-in [:sessions :store]))
+(defn- print-session-table [sessions cfg crew-filter color? running-ids]
+  (let [
         ;; Per-session context-window resolution: each row uses its own
         ;; crew's window. (When a --crew filter is set, every session
         ;; resolves through the same crew, which matches prior behavior.)
         rows          (mapv (fn [entry]
                               (let [cw (resolve-context-window cfg (or (:crew entry) (defaults/crew-id cfg)))]
-                                (session->row entry cw session-store cfg)))
+                                (session->row entry cw running-ids cfg)))
                             sessions)
         columns       (cond
                         (some (comp seq :tags) sessions) tagged-session-columns
@@ -339,7 +339,10 @@
   (when (store/request-cancel! session-store session-id)
     ;; The local CLI may not share the server's process. The marker is the
     ;; durable signal; when embedded, also interrupt its active tool hooks now.
-    (cancellation/cancel! session-id)
+    (when (and (store/in-flight? session-store session-id)
+               (= (.pid (java.lang.ProcessHandle/current))
+                  (:pid (store/running-turn-entry session-store session-id))))
+      (cancellation/cancel! session-id))
     true))
 
 (defn- child-sessions [session-store parent]
@@ -533,13 +536,14 @@
             (println (str "unknown crew: " crew-filter)))
           1)
         (let [required-tags (set (map keyword (:tag opts)))
+              running-ids   (store/running-turn-ids session-store)
               sessions      (->> (store/list-sessions session-store)
                                  (filter #(if crew-filter (= crew-filter (:crew %)) true))
                                  (filter #(if (:since opts) (and (:updated-at %) (not (neg? (compare (:updated-at %) (str/replace (:since opts) #"Z$" ""))))) true))
                                  (filter #(if (:until opts) (and (:updated-at %) (neg? (compare (:updated-at %) (str/replace (:until opts) #"Z$" "")))) true))
                                  (filter #(every? (fn [tag] (store/has-tag? % tag)) required-tags))
-                                 (filter #(if (:in-flight opts) (store/running-turn? session-store (:id %)) true))
-                                 (filter #(if (:not-in-flight opts) (not (store/running-turn? session-store (:id %))) true))
+                                 (filter #(if (:in-flight opts) (contains? running-ids (:id %)) true))
+                                 (filter #(if (:not-in-flight opts) (not (contains? running-ids (:id %))) true))
                                  (sort-by #(or (:key %) (:id %)))
                                  vec)
               color?        (effective-color? opts)]
@@ -553,7 +557,7 @@
             (println "no sessions found")
 
             :else
-            (print-session-table sessions cfg crew-filter color?))
+            (print-session-table sessions cfg crew-filter color? running-ids))
           0)))))
 
 (defn- print-help! []

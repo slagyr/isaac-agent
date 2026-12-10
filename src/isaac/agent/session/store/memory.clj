@@ -9,6 +9,7 @@
     [isaac.agent.session.schema :as session-schema]
     [isaac.agent.session.store.impl-common :as c]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.running :as running]
     [isaac.agent.tool.memory :as memory])
   (:import
     (java.time ZoneOffset)
@@ -99,7 +100,7 @@
 ;; specs using get-transcript can check :type, :message, :id etc. without
 ;; modification.
 
-(deftype MemorySessionStore [root state]
+(deftype MemorySessionStore [root state claims]
   store/SessionStore
 
   (open-session! [_ name opts]
@@ -526,6 +527,26 @@
     (swap! state update :turn-markers dissoc (c/session-id session-id)))
   (get-turn-marker [_ session-id]
     (get-in @state [:turn-markers (c/session-id session-id)]))
+  (claim-running-turn! [_ session-id crew turn-id]
+    (if root
+      (when-let [entry (running/claim! root session-id crew turn-id (fs/instance))]
+        (swap! claims assoc session-id (:turn-id entry))
+        true)
+      true))
+  (clear-running-turn! [_ session-id]
+    (when root
+      (when-let [turn-id (get @claims session-id)]
+        (running/clear! root session-id turn-id (fs/instance))
+        (swap! claims dissoc session-id))))
+  (running-turn-entry [this session-id]
+    (or (when root (running/entry root (c/session-id session-id) (fs/instance)))
+        (when (store/in-flight? this session-id) {:session (c/session-id session-id)})))
+  (running-turn-entries [this]
+    (if root
+      (running/entries root (fs/instance))
+      (mapv (fn [id] {:session id}) (store/in-flight-sessions this))))
+  (prune-running-turns! [_]
+    (when root (running/prune! root (fs/instance))))
   (get-cancellation-marker [_ session-id]
     (get-in @state [:turn-markers (c/session-id session-id)]))
   (turn-markers [_]
@@ -567,7 +588,7 @@
   ([]
    (create-store nil))
   ([root]
-   (->MemorySessionStore root (atom {:sessions {} :transcripts {}}))))
+   (->MemorySessionStore root (atom {:sessions {} :transcripts {}}) (atom {}))))
 
 (defn store-state [^MemorySessionStore store]
   @(.-state store))
