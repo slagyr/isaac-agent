@@ -47,7 +47,7 @@
 ;; region ----- Storage -----
 
 (defn- write-sidecar! [root {:keys [id] :as entry} fs]
-  (let [loc         (c/locate-session root id fs)
+  (let [loc         (c/resolve-session-loc root id fs)
         old-crew    (:crew loc)
         old-dir     (:dir loc)
         crew        (or (:crew entry) old-crew)

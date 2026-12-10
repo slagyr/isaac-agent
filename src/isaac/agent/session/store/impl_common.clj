@@ -326,25 +326,41 @@
       (and (contains? m :crew) (keyword? (:crew m)))
       (update :crew name))))
 
+(defonce ^:private index-cache (atom {}))
+
+(defn- index-stamp [fs path]
+  [(fs/modified fs path) (fs/size fs path)])
+
+(defn- parse-index [fs path]
+  (let [raw (try (some-> (slurp* fs path) edn/read-string)
+                 (catch Exception _ nil))]
+    (if (map? raw)
+      (reduce-kv (fn [acc k v]
+                   (assoc acc (->index-key k) (keywordize-index-row v))) {} raw)
+      {})))
+
 (defn read-index
-  "sessions/index.edn as {id {:crew :updated-at ...}}. Empty map when absent."
+  "sessions/index.edn as {id {:crew :updated-at ...}}. Cached per filesystem and root."
   [fs root]
-  (let [path (index-path root)]
-    (if-not (exists?* fs path)
-      {}
-      (let [raw (try (edn/read-string (or (slurp* fs path) "{}"))
-                     (catch Exception _ nil))]
-        (if (map? raw)
-          (reduce-kv (fn [acc k v]
-                       (assoc acc (->index-key k) (keywordize-index-row v)))
-                     {}
-                     raw)
-          {})))))
+  (let [path  (index-path root)
+        key   [fs path]
+        stamp (index-stamp fs path)]
+    (if (and (contains? @index-cache key) (= stamp (:stamp (get @index-cache key))))
+      (:index (get @index-cache key))
+      (locking index-cache
+        (if (and (contains? @index-cache key) (= stamp (:stamp (get @index-cache key))))
+          (:index (get @index-cache key))
+          (let [index (parse-index fs path)]
+            (swap! index-cache assoc key {:stamp (index-stamp fs path) :index index})
+            index))))))
 
 (defn write-index!
   "Atomic rewrite of sessions/index.edn (temp + rename)."
   [fs root index]
-  (atomic-spit! fs (index-path root) (write-edn index)))
+  (let [path (index-path root)]
+    (locking index-cache
+      (atomic-spit! fs path (write-edn index))
+      (swap! index-cache assoc [fs path] {:stamp (index-stamp fs path) :index index}))))
 
 (defn upsert-index-row!
   [fs root session-id row]
@@ -419,41 +435,28 @@
         (or (children* fs dir) [])))))
 
 (defn repair-index!
-  "Merge a scan of session directories into the derived index and rewrite it."
+  "Rebuild the derived index from a requested full disk scan."
   [fs root]
   (let [scanned (scan-session-dirs fs root)
         current (read-index fs root)
-        merged  (merge-with (fn [idx-row scanned-row]
-                              (merge idx-row
-                                     (select-keys scanned-row [:crew :updated-at :id])))
-                            current
-                            (reduce-kv (fn [m k v]
-                                         (assoc m k (select-keys v [:crew :updated-at :id])))
-                                       {}
-                                       scanned))]
-    (write-index! fs root merged)
-    merged))
+        rebuilt (reduce-kv (fn [m id loc]
+                             (assoc m id (merge (select-keys (get current id) [:updated-at])
+                                                (select-keys loc [:crew :updated-at :id]))))
+                           {}
+                           scanned)]
+    (write-index! fs root rebuilt)
+    rebuilt))
 
-(def ^:private MISS_TTL_MS 5000)
-(defonce ^:private scan-misses* (atom {}))
-
-(defn -scan-now-ms [] (System/currentTimeMillis))
-
-(defn- scan-for-session [fs root id]
-  (let [key [fs root id]
-        now (-scan-now-ms)]
-    (locking scan-misses*
-      (when-not (> (get @scan-misses* key 0) now)
-        (let [found (get (scan-session-dirs fs root) id)]
-          (swap! scan-misses* (fn [misses]
-                                (let [live (into {} (filter (fn [[_ expiry]] (> expiry now)) misses))]
-                                  (if found live (assoc live key (+ now MISS_TTL_MS))))))
-          found)))))
+(defn- probe-session-dirs [fs root id]
+  (let [dir (sessions-dir root)]
+    (some (fn [crew]
+            (when (and (not (reserved-name? crew))
+                       (exists?* fs (session-edn-path root crew id)))
+              {:id id :crew crew :dir (session-dir root crew id)}))
+          (children* fs dir))))
 
 (defn locate-session
-  "Resolve a session id via the index, falling back to a directory scan that
-   repairs the index. Negative scans are throttled per filesystem/root/id so
-   a missing id cannot repeatedly walk every session directory."
+  "Resolve an indexed path or probe one path per crew on a miss; never read unrelated sessions."
   [root session-id fs]
   (when-not (or (nil? session-id) (str/blank? (str session-id)))
     (let [id          (str session-id)
@@ -465,7 +468,7 @@
                            (exists?* fs (str (:dir indexed-loc) "/session.edn")))
           found       (if confirmed?
                         indexed-loc
-                        (or (scan-for-session fs root id) indexed-loc))]
+                        (probe-session-dirs fs root id))]
       (when found
         (when (or (not indexed)
                   (not= (:crew found) (:crew indexed)))
@@ -505,15 +508,17 @@
 
 ;; region ----- Turn markers -----
 
+(declare resolve-session-loc)
+
 (defn- turn-marker-path-for [root session-key fs]
   (let [id (session-id session-key)]
-    (if-let [loc (and fs (locate-session root id fs))]
+    (if-let [loc (and fs (resolve-session-loc root id fs))]
       (str (or (:dir loc) (session-dir root (:crew loc) id)) "/turn.edn")
       (turn-marker-path root id))))
 
 (defn record-turn-marker!* [root session-key marker fs]
   (let [id (session-id session-key)]
-    (when-let [loc (and fs (locate-session root id fs))]
+    (when-let [loc (and fs (resolve-session-loc root id fs))]
       (let [path (str (or (:dir loc) (session-dir root (:crew loc) id)) "/turn.edn")]
         (with-persist-lock id
           (fn []
@@ -571,8 +576,8 @@
                 (assoc :session-id (str session-id)))))))
 
 (defn turn-markers* [root fs]
-  (let [scanned      (scan-session-dirs fs root)
-        nested       (->> scanned
+  (let [indexed      (read-index fs root)
+        nested       (->> indexed
                           (keep (fn [[id loc]]
                                   (let [dir (or (:dir loc) (session-dir root (:crew loc) id))]
                                     (read-marker fs (str dir "/turn.edn") id))))
@@ -626,7 +631,7 @@
   (atomic-spit! fs path (apply str (map write-edn entries))))
 
 (defn- nested-or-flat-current [root session-id fs]
-  (if-let [loc (and fs (locate-session root session-id fs))]
+  (if-let [loc (and fs (resolve-session-loc root session-id fs))]
     (str (or (:dir loc) (session-dir root (:crew loc) session-id)) "/current.ednl")
     (current-transcript-path root session-id)))
 
@@ -689,7 +694,7 @@
         (spit*! fs path line :append true)))))
 
 (defn- session-dir-for [root session-id fs]
-  (if-let [loc (locate-session root session-id fs)]
+  (if-let [loc (resolve-session-loc root session-id fs)]
     (or (:dir loc) (session-dir root (:crew loc) session-id))
     (session-dir root session-id)))
 
@@ -756,14 +761,15 @@
       :else (or nested (session-edn-path root session-id)))))
 
 (defn resolve-session-loc
-  "Locate a session by id (index then scan then leftover flat). Returns
+  "Locate a session by id (index then crew-path probes then leftover flat). Returns
    {:id :crew :dir ...} or nil."
   [root session-id fs]
   (or (locate-session root session-id fs)
-      (when (exists?* fs (session-edn-path root session-id))
+      (when (and (not (blank-identifier? session-id))
+                 (exists?* fs (session-edn-path root session-id)))
         (when-let [entry (session-edn-at fs (session-edn-path root session-id))]
           (assoc entry :id session-id :dir (session-dir root session-id)
-                 :crew (crew-of entry))))))
+                 :crew (or (:crew entry) (resolve/default-crew (effective-config (:config entry)))))))))
 
 (defn assert-migrated! [root session-id fs]
   (when (and session-id
@@ -814,13 +820,16 @@
         (do (assert-migrated! root id fs) nil)))))
 
 (defn read-sidecar-store [with-session-defaults-fn root fs]
-  (let [scanned (scan-session-dirs fs root)
+  (let [indexed (read-index fs root)
         flat    (let [dir (sessions-dir root)]
                   (->> (or (children* fs dir) [])
                        (remove reserved-name?)
                        (filter #(exists?* fs (session-edn-path root %)))
                        (map (fn [id] [id {:id id :dir (session-dir root id)}]))))
-        all     (merge (into {} (map (fn [[id loc]] [id loc]) flat)) scanned)]
+        all     (merge (into {} flat)
+                       (into {} (keep (fn [[id {:keys [crew] :as row}]]
+                                        (when crew [id (assoc row :dir (session-dir root crew id))]))
+                                      indexed)))]
     (->> all
          (keep (fn [[id loc]]
                  (let [path (str (:dir loc) "/session.edn")]

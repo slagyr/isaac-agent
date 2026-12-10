@@ -575,6 +575,7 @@
 (def ^:private rename-help  ["Usage: isaac sessions rename <old-id> <new-id>" "Rename a session key, preserving transcript and metadata."])
 (def ^:private migrate-help ["Usage: isaac sessions migrate [session-id]"
                              "Convert leftover jsonl sessions into sessions/<id>/current.ednl. No id migrates every leftover session."])
+(def ^:private repair-help ["Usage: isaac sessions repair-index" "Rebuild the sessions index from disk."])
 (def ^:private cancel-help ["Usage: isaac sessions cancel <id>"
                             "Stamp :cancelled on the session's in-progress turn marker. Fire-and-forget."])
 
@@ -620,6 +621,13 @@
       (if (help-requested? (rest raw-args))
         (apply print-subcommand-help! migrate-help)
         (run-migrate opts (second raw-args)))
+
+      (= "repair-index" subcmd)
+      (if (help-requested? (rest raw-args))
+        (apply print-subcommand-help! repair-help)
+        (let [{:keys [root]} (install-cli! opts)]
+          (println (str "indexed " (count (store-common/repair-index! (fs/instance) root)) " sessions"))
+          0))
 
       (= "set" subcmd)
       (if (help-requested? (rest raw-args))
@@ -674,4 +682,5 @@
    {:name "rename"  :summary "Rename a session key: sessions rename <old-id> <new-id>"}
    {:name "delete"  :summary "Delete a session"}
    {:name "migrate" :summary "Convert leftover jsonl sessions to current.ednl directories"}
+   {:name "repair-index" :summary "Rebuild the sessions index from disk"}
    {:name "cancel"  :summary "Cancel an in-progress turn: sessions cancel <id>"}])

@@ -219,6 +219,32 @@
     (it "returns empty when no sessions"
       (should= [] (store/list-sessions-by-agent (s) "main")))
 
+    (it "lists two thousand sessions with one index read in under a second"
+      (let [root (str (System/getProperty "java.io.tmpdir") "/yk6s-list-" (java.util.UUID/randomUUID))
+            fs* (fs/real-fs)
+            path (c/index-path root)
+            reads (atom 0)
+            original-slurp fs/slurp
+            row {:id "sample" :key "sample" :name "sample" :crew "main"
+                 :origin {:kind :cli} :tags #{} :created-at "2026-01-01T00:00:00"
+                 :updated-at "2026-01-01T00:00:00"}
+            ids (mapv #(str "sample-" %) (range 2000))]
+        (try
+          (doseq [id ids]
+            (fs/mkdirs fs* (c/session-dir root "main" id))
+            (fs/spit fs* (c/session-edn-path root "main" id)
+                     (c/write-edn (assoc row :id id :key id :name id))))
+          (fs/spit fs* path (c/write-edn (into {} (map (fn [id] [id {:crew "main"}]) ids))))
+          (let [start (System/nanoTime)]
+            (with-redefs [fs/slurp (fn [f p]
+                                    (when (= path p) (swap! reads inc))
+                                    (original-slurp f p))]
+              (should= 2000 (count (store/list-sessions (sut/create-store root fs*)))))
+            (should= 1 @reads)
+            (should (< (/ (- (System/nanoTime) start) 1e9)
+                       (if (System/getProperty "babashka.version") 4.0 1.0))))
+          (finally (clean-dir! root)))))
+
     (it "lists created sessions"
       (sut/create-session! test-dir test-key)
       (sut/create-session! test-dir "user2")

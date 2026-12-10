@@ -85,7 +85,7 @@
 
 (defn- hydrate-all! [root state]
   (when root
-    (doseq [id (keys (c/scan-session-dirs (fs/instance) root))]
+    (doseq [id (keys (c/read-index (fs/instance) root))]
       (ensure-hydrated! root state id))))
 
 ;; endregion

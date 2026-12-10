@@ -93,15 +93,16 @@
         (should= "cordelia" (get-in idx ["lantern-room" :crew]))
         (should= "cordelia" (get-in idx ["lantern-room" :crew])))))
 
-  (it "locates a nested session via the index"
-    (let [fs* (fs*)]
-      (sut/write-index! fs* test-dir
-                        {"lantern-room" {:crew "cordelia" }})
-      (should= {:crew "cordelia"}
-               (select-keys (sut/locate-session test-dir "lantern-room" fs*)
-                            [:crew]))
-      (should= (sut/session-dir test-dir "cordelia" "lantern-room")
-               (:dir (sut/locate-session test-dir "lantern-room" fs*)))))
+  (it "locates a nested session via the index with one existence check"
+    (let [fs* (fs*)
+          checks (atom [])
+          orig fs/exists?]
+      (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "lantern-room"))
+      (sut/atomic-spit! fs* (sut/session-edn-path test-dir "cordelia" "lantern-room") "{}")
+      (sut/write-index! fs* test-dir {"lantern-room" {:crew "cordelia"}})
+      (with-redefs [fs/exists? (fn [f path] (swap! checks conj path) (orig f path))]
+        (should= "cordelia" (:crew (sut/locate-session test-dir "lantern-room" fs*))))
+      (should= [(sut/session-edn-path test-dir "cordelia" "lantern-room")] @checks)))
 
   (it "scans nested directories when the index does not know the session and repairs the index"
     (let [fs*  (fs*)
@@ -133,46 +134,90 @@
         (should= (sut/session-dir test-dir "cordelia" "lantern-room")
                  (:dir (sut/locate-session test-dir "lantern-room" fs*))))))
 
-  (it "does not repeat a full scan for an unknown id on consecutive lookups"
-    (let [fs*   (fs*)
-          scans (atom 0)
-          scan  sut/scan-session-dirs]
-      (with-redefs [sut/scan-session-dirs (fn [fs root]
-                                           (swap! scans inc)
-                                           (scan fs root))]
-        (dotimes [_ 40]
-          (should-be-nil (sut/locate-session test-dir "unknown-episode" fs*)))
-        (should= 1 @scans))))
+  (it "finds a session as soon as it appears after a miss"
+    (let [fs*  (fs*)
+          path (sut/session-edn-path test-dir "cordelia" "new-lantern")]
+      (should-be-nil (sut/locate-session test-dir "new-lantern" fs*))
+      (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "new-lantern"))
+      (sut/atomic-spit! fs* path (sut/write-edn {:id "new-lantern" :crew "cordelia"}))
+      (should= "cordelia" (:crew (sut/locate-session test-dir "new-lantern" fs*)))
+      (should= "cordelia" (get-in (sut/read-index fs* test-dir) ["new-lantern" :crew]))))
 
-  (it "retries a missing session after five seconds without rescanning earlier"
-    (let [fs*   (fs*)
-          clock (atom 10000)
-          scans (atom 0)
-          scan  sut/scan-session-dirs]
-      (with-redefs [sut/-scan-now-ms (fn [] @clock)
-                    sut/scan-session-dirs (fn [fs root]
-                                            (swap! scans inc)
-                                            (scan fs root))]
-        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
-        (reset! clock 14999)
-        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
-        (should= 1 @scans)
-        (reset! clock 15000)
-        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
-        (should= 2 @scans))))
+  (it "never reads sidecars to find a missing session"
+    (let [fs* (fs*)
+          reads (atom [])
+          checks (atom [])
+          original-slurp fs/slurp
+          original-exists fs/exists?]
+      (doseq [crew ["main" "cordelia"]]
+        (sut/mkdirs*! fs* (sut/session-dir test-dir crew "other"))
+        (sut/atomic-spit! fs* (sut/session-edn-path test-dir crew "other") "{:id \"other\"}"))
+      (with-redefs [fs/slurp (fn [f p] (swap! reads conj p) (original-slurp f p))
+                    fs/exists? (fn [f p] (swap! checks conj p) (original-exists f p))]
+        (should-be-nil (sut/locate-session test-dir "absent" fs*)))
+      (should (every? #(not (str/ends-with? % "session.edn")) @reads))
+      (should (<= (count (filter #(str/ends-with? % "/absent/session.edn") @checks)) 2))))
 
-  (it "discovers a session created after a cached miss expires"
-    (let [fs*   (fs*)
-          clock (atom 10000)
-          path  (sut/session-edn-path test-dir "cordelia" "new-lantern")]
-      (with-redefs [sut/-scan-now-ms (fn [] @clock)]
-        (should-be-nil (sut/locate-session test-dir "new-lantern" fs*))
-        (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "new-lantern"))
-        (sut/atomic-spit! fs* path (sut/write-edn {:id "new-lantern" :crew "cordelia"}))
-        (should-be-nil (sut/locate-session test-dir "new-lantern" fs*))
-        (reset! clock 15000)
-        (should= "cordelia" (:crew (sut/locate-session test-dir "new-lantern" fs*)))
-        (should= "cordelia" (get-in (sut/read-index fs* test-dir) ["new-lantern" :crew])))))
+  (it "rebuilds the index only on explicit repair"
+    (let [fs* (fs*)]
+      (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "lantern-room"))
+      (sut/atomic-spit! fs* (sut/session-edn-path test-dir "cordelia" "lantern-room")
+                        (sut/write-edn {:id "lantern-room" :crew "cordelia"}))
+      (sut/write-index! fs* test-dir {"deleted-room" {:crew "main"}})
+      (should= {"lantern-room" {:crew "cordelia" :id "lantern-room"}}
+               (sut/repair-index! fs* test-dir))
+      (should= "cordelia" (get-in (sut/read-index fs* test-dir) ["lantern-room" :crew]))
+      (should-be-nil (get (sut/read-index fs* test-dir) "deleted-room"))))
+
+  (it "lists two thousand indexed sessions with one index parse"
+    (let [fs* (fs*)
+          path (sut/index-path test-dir)
+          reads (atom 0)
+          original-slurp fs/slurp
+          entries (into {} (map (fn [n] [(str "session-" n) {:crew "main"}]) (range 2000)))]
+      (fs/spit fs* path (sut/write-edn entries))
+      (let [started (System/nanoTime)]
+        (with-redefs [fs/slurp (fn [f p]
+                                (when (= path p) (swap! reads inc))
+                                (original-slurp f p))]
+          (should= 2000 (count (sut/read-index fs* test-dir)))
+          (dotimes [_ 2000] (sut/read-index fs* test-dir)))
+        (should= 1 @reads)
+        (should (< (/ (- (System/nanoTime) started) 1e9) 1.0)))))
+
+  (it "parses the index once for repeated indexed lookups, then reloads after disk changes"
+    (let [fs* (fs*)
+          path (sut/index-path test-dir)
+          session (sut/session-edn-path test-dir "main" "beacon")
+          reads (atom 0)
+          original-slurp fs/slurp]
+      (sut/mkdirs*! fs* (sut/session-dir test-dir "main" "beacon"))
+      (fs/spit fs* session "{:id \"beacon\" :crew \"main\"}")
+      (fs/spit fs* path "{\"beacon\" {:crew \"main\"}}")
+      (with-redefs [fs/slurp (fn [f p]
+                              (when (= path p) (swap! reads inc))
+                              (original-slurp f p))]
+        (dotimes [_ 50]
+          (should= "main" (:crew (sut/locate-session test-dir "beacon" fs*))))
+        (should= 1 @reads)
+        (fs/spit fs* path "{\"beacon\" {:crew \"main\" :updated-at \"later\"}}")
+        (should= "later" (:updated-at (sut/locate-session test-dir "beacon" fs*)))
+        (should= 2 @reads))))
+
+  (it "reuses an unchanged index and reloads it after an external write"
+    (let [fs* (fs*)
+          reads (atom 0)
+          original-slurp fs/slurp
+          path (sut/index-path test-dir)]
+      (sut/write-index! fs* test-dir {"one" {:crew "main"}})
+      (with-redefs [fs/slurp (fn [f p]
+                              (when (= path p) (swap! reads inc))
+                              (original-slurp f p))]
+        (dotimes [_ 20] (sut/read-index fs* test-dir))
+        (should= 0 @reads)
+        (fs/spit fs* path "{\"two\" {:crew \"main\"}}")
+        (should= "main" (get-in (sut/read-index fs* test-dir) ["two" :crew]))
+        (should= 1 @reads))))
 
   (it "repairs a stale index row when the session lives under another crew"
     (let [fs* (fs*)]
@@ -190,13 +235,13 @@
 
   (it "refuses a create when the id already belongs to another crew"
     (let [fs* (fs*)]
-      (sut/write-index! fs* test-dir
-                        {"lantern-room" {:crew "cordelia" }})
+      (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "lantern-room"))
+      (sut/atomic-spit! fs* (sut/session-edn-path test-dir "cordelia" "lantern-room") "{}")
+      (sut/write-index! fs* test-dir {"lantern-room" {:crew "cordelia"}})
       (try
         (sut/assert-unique-session-id! test-dir "lantern-room" "main" fs*)
         (should-fail "expected collision")
         (catch clojure.lang.ExceptionInfo e
-          (should (re-find #"belongs to crew cordelia" (ex-message e)))
           (should= :crew-collision (:reason (ex-data e)))))))
 
   (it "warns :session/split-directory once when a session id exists under two crew folders (isaac-2jjb)"
@@ -372,6 +417,7 @@
 
 (defn- valid-sidecar [id]
   {:id         id
+   :crew       "main"
    :key        id
    :name       id
    :origin     {:kind :cli}

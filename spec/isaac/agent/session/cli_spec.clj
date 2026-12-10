@@ -5,6 +5,7 @@
     [isaac.agent.session.cli :as sut]
     [isaac.agent.bridge.cancellation :as cancellation]
     [isaac.agent.session.context :as session-ctx]
+    [isaac.agent.session.store.impl-common :as common]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.session.store.sidecar :as sidecar]
@@ -30,6 +31,19 @@
     (let [output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args []})))]
       (should-not-contain "joe" output)
       (should-not-contain "SESSION" output)))
+
+  (it "repairs a missing index from disk on request"
+    (let [fs* (nexus/get :fs)
+          root "/test/.isaac"
+          path (common/index-path root)]
+      (fs/mkdirs fs* (common/session-dir root "main" "joe"))
+      (fs/spit fs* (common/session-edn-path root "main" "joe")
+               (common/write-edn {:id "joe" :crew "main"}))
+      (fs/delete fs* path)
+      (should= {} (common/read-index fs* root))
+      (let [output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["repair-index"]})))]
+        (should-contain "indexed 1 sessions" output))
+      (should= "main" (get-in (common/read-index fs* root) ["joe" :crew]))))
 
   (it "renders list output as JSON with sorted tags"
     (helper/create-session! "/test/sessions" "joe" {:crew "main" :tags #{:role/worker :project/chess}})
