@@ -36,7 +36,16 @@ Feature: A turn survives its own bookkeeping
 
   @wip
   Scenario: a lost compaction start notice does not cost the reply
-    Given the following sessions exist:
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | model          | test-model |
+      | provider       | grover     |
+      | context-window | 200        |
+    And the isaac EDN file "config/crew/main.edn" exists with:
+      | path  | value            |
+      | model | local            |
+      | soul  | You are Atticus. |
+    And the following sessions exist:
       | name            | last-input-tokens | compaction.head |
       | stormy-bulletin | 165               | 0.1             |
     And session "stormy-bulletin" has transcript:
@@ -65,8 +74,11 @@ Feature: A turn survives its own bookkeeping
     Then the exit code is 1
     And the provider was called 1 time
     And the log has entries matching:
-      | level  | event             | reason   |
-      | :error | :llm/call-failed  | :refused |
+      | level  | event       | status | error-code     |
+      | :error | :chat/error | 403    | content_filter |
+    And the log has no entries matching:
+      | event                        |
+      | :chat/provider-auth-rejected |
 
   @wip
   Scenario: a plain 403 stays an auth failure
@@ -76,8 +88,8 @@ Feature: A turn survives its own bookkeeping
     When isaac is run with "prompt -m 'hello'"
     Then the exit code is 1
     And the log has entries matching:
-      | level  | event            | reason |
-      | :error | :llm/call-failed | :auth  |
+      | level | event                        | status |
+      | :warn | :chat/provider-auth-rejected | 403    |
 
   @wip
   Scenario: a cancel between a claim and a child write does not deliver twice or revive a cancelled replacement
