@@ -19,9 +19,9 @@
     (str "Start a child turn in a separate session and return its handle immediately. "
          "Configured model aliases: " aliases)))
 
-(defn- deliver! [parent child crew model {:keys [content result request-id]}]
+(defn- deliver! [parent child crew model {:keys [content result request-id cycles]}]
   (let [submit! (requiring-resolve 'isaac.agent.turn.submit/submit!)
-        cycles  (max 1 (or (get-in result [:usage :requests]) 0))
+        cycles  (max 1 (or cycles (get-in result [:usage :requests]) 0))
         usage   (:usage result)
         tokens  (+ (or (:prompt-tokens usage) 0) (or (:output-tokens usage) 0))
         stats   (str "crew: " crew " model: " model " cycles: " cycles
@@ -33,6 +33,21 @@
               :id (str "subagent-" child "-" request-id)
               :prompt (str (or content (:message result) "") "\n" stats)})))
 
+(defn- completable? [record]
+  (and (or (not= :finished (:state record)) (#{:interrupted :dropped} (:outcome record)))
+       (not (and (:resumed-by record)
+                 (= :cancelled (:outcome (queue/read-held (:resumed-by record))))))))
+
+(defn- finish-replacement! [id outcome]
+  (when-let [replacement (->> (queue/all-turns)
+                              (filter #(and (= id (:observer-turn-id %))
+                                            (= :resume (get-in % [:origin :kind]))
+                                            (= :running (:state %))))
+                              (sort-by (juxt :created-at :id))
+                              last)]
+    (queue/transition-turn! (:id replacement) #{:running}
+                            {:state :finished :outcome outcome})))
+
 (defn observer-factory []
   (fn [[parent child crew model]]
     (reify observer/TurnObserver
@@ -40,29 +55,59 @@
         (log/info :subagent/started :parent parent :session child :crew crew :model model))
       (on-turn-ended [_ ctx outcome]
         (let [result  (:result ctx)
-              cycles  (max 1 (or (get-in result [:usage :requests]) 0))
+              cycles  (max 1 (or (get-in result [:usage :requests]) 0)
+                           (if (= :resume (get-in result [:origin :kind]))
+                             (reduce max 0 (keep :cycles
+                                                 (filter #(or (= (:request-id ctx) (:id %))
+                                                              (= (:request-id ctx) (:observer-turn-id %)))
+                                                         (queue/all-turns))))
+                              0))
               usage   (:usage result)
               tokens  (+ (or (:prompt-tokens usage) 0) (or (:output-tokens usage) 0))
               outcome (if (= :cancelled (:ended-by result)) :cancelled
                           (if (= :ok outcome) :ok :failed))]
           (if (= "suspended" (:stopReason result))
-            (queue/update-turn! (:request-id ctx) {:state :suspended})
-            (do
-              (queue/update-turn! (:request-id ctx) {:state :finished :cycles cycles :tokens tokens :outcome outcome})
+            (when-not (= :resume (get-in result [:origin :kind]))
+              (queue/transition-turn! (:request-id ctx) completable? {:state :suspended}))
+            (when (queue/transition-turn! (:request-id ctx) completable?
+                                          {:state :finished :cycles cycles :tokens tokens :outcome outcome})
+              (when (= :resume (get-in result [:origin :kind]))
+                (finish-replacement! (:request-id ctx) outcome))
               (log/info :subagent/ended :parent parent :session child :crew crew :model model
                         :cycles cycles :tokens tokens :outcome (name outcome))
               (deliver! parent child crew model
-                        (cond-> ctx (= :cancelled outcome) (assoc :content "Child cancelled.")))))))
+                        (cond-> (assoc ctx :cycles cycles) (= :cancelled outcome) (assoc :content "Child cancelled.")))))))
       (on-turn-died [_ ctx reason]
-        (queue/update-turn! (:request-id ctx) {:state :finished :outcome :failed})
-        (log/info :subagent/ended :parent parent :session child :crew crew :model model
-                  :cycles 0 :tokens 0 :outcome "failed")
-        (deliver! parent child crew model (assoc ctx :content (str "Child failed: " reason)))))))
+        (when (queue/transition-turn! (:request-id ctx) completable? {:state :finished :outcome :failed})
+          (finish-replacement! (:request-id ctx) :failed)
+          (log/info :subagent/ended :parent parent :session child :crew crew :model model
+                    :cycles 0 :tokens 0 :outcome "failed")
+          (deliver! parent child crew model (assoc ctx :content (str "Child failed: " reason))))))))
 
 (defn- children [parent]
-  (->> (queue/all-turns)
-       (filter #(and (= :subagent (get-in % [:origin :kind]))
-                     (= parent (get-in % [:origin :parent]))))))
+  (let [records (queue/all-turns)
+        originals (into {} (map (juxt :id identity)
+                                (filter #(= :subagent (get-in % [:origin :kind])) records)))
+        replacements (->> records
+                          (filter #(and (= :resume (get-in % [:origin :kind]))
+                                        (not= :finished (:state %))
+                                        (when-let [original (get originals (:observer-turn-id %))]
+                                          (or (not= :finished (:state original))
+                                              (= :interrupted (:outcome original))))))
+                          (sort-by (juxt :created-at :id))
+                          (map (juxt :observer-turn-id identity))
+                          (into {}))]
+    (->> records
+         (filter #(and (= :subagent (get-in % [:origin :kind]))
+                       (= parent (get-in % [:origin :parent]))))
+         (map #(if-let [replacement (get replacements (:id %))]
+                 (cond-> (assoc % :state (:state replacement)
+                                  :replacement-id (:id replacement)
+                                  :started-at (:started-at replacement)
+                                  :finished-at (:finished-at replacement))
+                   (or (some? (:cycles %)) (some? (:cycles replacement)))
+                   (assoc :cycles (max (or (:cycles %) 0) (or (:cycles replacement) 0))))
+                 %)))))
 
 (defn- unfinished? [turn]
   (not= :finished (:state turn)))
@@ -72,14 +117,20 @@
     (case (:outcome turn) :cancelled "cancelled" :ok "done" "failed")
     (case (:state turn) :running "running" :suspended "suspended" "queued")))
 
+(defn- elapsed-ms [{:keys [started-at finished-at]}]
+  (let [end (if finished-at (java.time.Instant/parse finished-at) (java.time.Instant/now))]
+    (max 0 (- (.toEpochMilli end) (.toEpochMilli (java.time.Instant/parse started-at))))))
+
+(defn- live-without-count? [turn]
+  (and (:started-at turn) (unfinished? turn) (nil? (:cycles turn))))
+
 (defn- child-view [ss turn]
   (let [session (store/get-session ss (:session turn))
         model   (or (:model session) (some #(when (= :subagent (first %)) (nth % 4)) (:observers turn)))]
     (cond-> {:handle (:id turn) :crew (:crew session) :model model
-             :state (child-state turn) :cycles (or (:cycles turn) 0)}
-      (and (:started-at turn) (:finished-at turn))
-      (assoc :elapsed (max 0 (- (.toEpochMilli (java.time.Instant/parse (:finished-at turn)))
-                                (.toEpochMilli (java.time.Instant/parse (:started-at turn)))))))))
+             :state (child-state turn)}
+      (not (live-without-count? turn)) (assoc :cycles (or (:cycles turn) 0))
+      (:started-at turn)               (assoc :elapsed (elapsed-ms turn)))))
 
 (defn list-tool [raw-args]
   (let [args (bounds/string-key-map raw-args)
@@ -88,25 +139,48 @@
       {:result (json/generate-string
                  {:children (mapv #(child-view ss %) (children (get args "session_key")))})})))
 
+(def ^:private cancellable-states #{:queued :held :waiting-session :suspended})
+
+(defn- finish-cancelled! [id]
+  (queue/transition-turn! id cancellable-states {:state :finished :outcome :cancelled}))
+
 (defn cancel-tool [raw-args]
   (let [args   (bounds/string-key-map raw-args)
         parent (get args "session_key")
         handle (get args "handle")
         ss     (bounds/session-store args)]
     (binding [queue/*root* (bounds/root args)]
-      (if-let [turn (some #(when (= handle (:id %)) %) (children parent))]
-        (case (:state turn)
-          :finished {:isError true :error "child already finished"}
-          (:queued :held :waiting-session :suspended)
-          (do (when (= :suspended (:state turn))
-                (store/clear-turn-marker! ss (:session turn)))
-              (queue/update-turn! handle {:state :finished :outcome :cancelled})
-              (deliver! parent (:session turn) (:crew (store/get-session ss (:session turn)))
-                        (:model (store/get-session ss (:session turn)))
-                        {:request-id handle :content "Child cancelled." :result {}})
-              {:result "Child cancelled."})
-          (do (cancellation/cancel! (:session turn)) {:result "Child cancellation requested."}))
-        {:isError true :error "child handle not found"}))))
+      (queue/with-turn-lock
+        (fn []
+          (if-let [turn (some #(when (= handle (:id %)) %) (children parent))]
+            (let [replacement-id (:replacement-id turn)
+                  cancelled (when (cancellable-states (:state turn))
+                              (if replacement-id
+                                (finish-cancelled! replacement-id)
+                                (finish-cancelled! handle)))]
+              (cond
+                cancelled
+                (let [closed (if replacement-id
+                               (queue/transition-turn! handle #(= :interrupted (:outcome %))
+                                                       {:state :finished :outcome :cancelled})
+                               cancelled)]
+                  (if closed
+                    (do
+                      (when (= :suspended (:state turn))
+                        (store/clear-turn-marker! ss (:session turn)))
+                      (deliver! parent (:session turn) (:crew (store/get-session ss (:session turn)))
+                                (:model (store/get-session ss (:session turn)))
+                                {:request-id handle :content "Child cancelled." :result {}})
+                      {:result "Child cancelled."})
+                    {:isError true :error "child already finished"}))
+                (or (= :running (:state turn))
+                    (when replacement-id (= :running (:state (queue/read-held replacement-id))))
+                    (and (not replacement-id)
+                         (not= :finished (:state turn))
+                         (= :running (:state (queue/read-held handle)))))
+                (do (cancellation/cancel! (:session turn)) {:result "Child cancellation requested."})
+                :else {:isError true :error "child already finished"}))
+            {:isError true :error "child handle not found"}))))))
 
 (defonce ^:private parent-locks (atom {}))
 

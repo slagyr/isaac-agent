@@ -85,7 +85,7 @@
             :total-tokens prompt-tokens
             :context-window context-window)
   (when ch
-    (comm/on-bulletin ch session-key {:kind            :compaction/start
+    (comm/advisory-bulletin! ch session-key {:kind            :compaction/start
                                       :provider        provider-name
                                       :model           model
                                       :total-tokens    prompt-tokens
@@ -96,7 +96,7 @@
             (let [failures (inc (consecutive-compaction-failures (session-entry opts session-key)))]
               (store/update-session! (session-store opts) session-key {:compaction {:consecutive-failures failures}})
               (when ch
-                (comm/on-bulletin ch session-key {:kind                  :compaction/failure
+                (comm/advisory-bulletin! ch session-key {:kind                  :compaction/failure
                                                   :consecutive-failures  failures
                                                   :error                 (:error result)
                                                   :message               (:message result)}))
@@ -128,7 +128,7 @@
                                          {:event :compaction-spliced :config (get-in opts [:charge :config])})
               (let [updated-total (compaction/estimate-prompt-tokens session-key opts)]
                 (when ch
-                  (comm/on-bulletin ch session-key {:kind         :compaction/success
+                  (comm/advisory-bulletin! ch session-key {:kind         :compaction/success
                                                     :summary      (:summary result)
                                                     :tokens-saved (max 0 (- prompt-tokens updated-total))
                                                     :duration-ms  (- (System/currentTimeMillis) started-at)}))

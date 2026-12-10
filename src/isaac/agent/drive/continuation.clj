@@ -6,6 +6,7 @@
     [isaac.agent.drive.tools-config :as tools-config]
     [isaac.agent.turn.queue :as turn-queue]
     [isaac.foundation.config.loader :as loader]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]))
 
@@ -142,7 +143,7 @@
     (or (:config charge) (loader/snapshot "continuations-exhausted attention"))
     session-key
     {:continuation continuation :budget budget})
-  (comm/on-bulletin ch session-key
+  (comm/advisory-bulletin! ch session-key
                     {:kind :turn/continuations-exhausted
                      :text (str "Session " session-key " ran out of continuations ("
                                 continuation " of " budget ") with work still unfinished")}))
@@ -162,8 +163,7 @@
           (continuations-exhausted! charge ch session-key plan))))
     (catch Throwable t
       (log/warn :turn/continuation-failed
-                :session session-key
-                :error (.getMessage t))))
+                (merge {:session session-key} (throwable/log-fields t)))))
   result)
 
 ;; endregion ^^^^^ Continuations ^^^^^

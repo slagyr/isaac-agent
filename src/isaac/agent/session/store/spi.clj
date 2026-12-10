@@ -47,10 +47,20 @@
   ;; No marker → false, create nothing.
   (request-cancel! [this session-id]))
 
+(defn- name->id
+  "Convert a display name to a session ID slug, matching the store's key format."
+  [s]
+  (let [slug (-> (or s "")
+                 str/lower-case
+                 (str/replace #"[^a-z0-9]+" "-")
+                 (str/replace #"^-+|-+$" ""))]
+    (if (str/blank? slug) "session" slug)))
+
 (defonce ^:private in-flight* (atom {}))
 
 (defn mark-in-flight! [store session-id]
-  (let [crew-name (:crew (get-session store session-id))
+  (let [session-id (name->id session-id)
+        crew-name (:crew (get-session store session-id))
         [old new] (swap-vals! in-flight*
                               update store
                               (fn [state]
@@ -63,15 +73,16 @@
          (contains? (get-in new [store :sessions] {}) session-id))))
 
 (defn clear-in-flight! [store session-id]
-  (swap! in-flight*
-         update store
-         (fn [state]
-           (let [sessions (dissoc (or (:sessions state) {}) session-id)]
-             (when (seq sessions)
-               (assoc (or state {}) :sessions sessions))))))
+  (let [session-id (name->id session-id)]
+    (swap! in-flight*
+           update store
+           (fn [state]
+             (let [sessions (dissoc (or (:sessions state) {}) session-id)]
+               (when (seq sessions)
+                 (assoc (or state {}) :sessions sessions)))))))
 
 (defn in-flight? [store session-id]
-  (contains? (get-in @in-flight* [store :sessions] {}) session-id))
+  (contains? (get-in @in-flight* [store :sessions] {}) (name->id session-id)))
 
 (defn running-turn?
   "Operator-visible activity, including a turn owned by another process.
@@ -85,7 +96,7 @@
   "True when session-id is in flight in any store. For callers that hold no
    store reference, e.g. a cancel arriving from a comm."
   [session-id]
-  (boolean (some #(contains? (:sessions %) session-id) (vals @in-flight*))))
+  (boolean (some #(contains? (:sessions %) (name->id session-id)) (vals @in-flight*))))
 
 (defn in-flight-sessions [store]
   (vec (keys (get-in @in-flight* [store :sessions] {}))))
@@ -168,15 +179,6 @@
         (factory root)
         (throw (ex-info (str "no session store factory for impl " impl)
                         {:impl impl :registered (vec (sort (keys @factories*)))}))))))
-
-(defn- name->id
-  "Convert a display name to a session ID slug, matching the store's key format."
-  [s]
-  (let [slug (-> (or s "")
-                 str/lower-case
-                 (str/replace #"[^a-z0-9]+" "-")
-                 (str/replace #"^-+|-+$" ""))]
-    (if (str/blank? slug) "session" slug)))
 
 (defrecord SessionDomain [session-store]
   naming/NamedDomain

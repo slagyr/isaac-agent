@@ -10,6 +10,39 @@
 
 (describe "MemorySessionStore"
 
+  (it "records a named session's marker under the stored slug"
+    (let [s (sut/create-store)]
+      (store/open-session! s "Quiet Llama" {:crew "zane"})
+      (store/record-turn-marker! s "Quiet Llama" {:source :hail})
+      (should= "quiet-llama" (:session-id (first (store/turn-markers s))))
+      (should= "quiet-llama" (-> s sut/store-state :turn-markers keys first))))
+
+  (it "reads a slugged session's marker by display name"
+    (let [s (sut/create-store)]
+      (store/open-session! s "Quiet Llama" {:crew "zane"})
+      (store/record-turn-marker! s "quiet-llama" {:source :hail})
+      (should= "quiet-llama" (:session-id (store/get-turn-marker s "Quiet Llama")))))
+
+  (it "clears a slugged session's marker by display name"
+    (let [s (sut/create-store)]
+      (store/open-session! s "Quiet Llama" {:crew "zane"})
+      (store/record-turn-marker! s "quiet-llama" {:source :hail})
+      (store/clear-turn-marker! s "Quiet Llama")
+      (should= [] (store/turn-markers s))))
+
+  (it "polls a named session's cancellation marker by display name"
+    (let [s (sut/create-store)]
+      (store/open-session! s "Quiet Llama" {:crew "zane"})
+      (store/record-turn-marker! s "quiet-llama" {:source :hail :cancelled true})
+      (should= true (:cancelled (store/get-cancellation-marker s "Quiet Llama")))))
+
+  (it "cancels a slugged session's marker by display name"
+    (let [s (sut/create-store)]
+      (store/open-session! s "Quiet Llama" {:crew "zane"})
+      (store/record-turn-marker! s "quiet-llama" {:source :hail})
+      (should (store/request-cancel! s "Quiet Llama"))
+      (should= true (:cancelled (store/get-turn-marker s "quiet-llama")))))
+
   (around [example] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (example)))
 
   (describe "repair-transcript!"

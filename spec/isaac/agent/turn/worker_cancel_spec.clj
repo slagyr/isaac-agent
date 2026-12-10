@@ -29,7 +29,7 @@
                                                  (bridge-cancel/end-turn! "child" t))
                                                (bridge-cancel/discard-pending! "child")
                                                {:stopReason "end_turn"})
-                    queue/update-turn!       (fn [_ _] (bridge-cancel/cancel! "child") nil)
+                    queue/transition-turn!   (fn [_ _ _] (bridge-cancel/cancel! "child") nil)
                     queue/forget-live-comm!  (fn [_] nil)
                     queue/list-held          (fn [] [])]
         (#'sut/process-record! nil {} {:id "rec-1" :origin {:parent "p"}}

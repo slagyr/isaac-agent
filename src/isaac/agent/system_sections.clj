@@ -3,6 +3,7 @@
   (:require
     [isaac.agent.session.context :as context]
     [isaac.foundation.fs :as fs]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.module.loader :as module-loader]))
 
@@ -40,8 +41,11 @@
                    (when (= ::timed-out outcome)
                      (future-cancel work))
                    (if (or (= ::timed-out outcome) (:error outcome))
-                     (do (log/warn :system-section/failed :section id :module (name module)
-                                   :error (if (= ::timed-out outcome) "timeout" (.getMessage (:error outcome))))
+                     (do (log/warn :system-section/failed
+                                   (merge {:section id :module (name module)}
+                                          (if (= ::timed-out outcome)
+                                            {:error "timeout"}
+                                            (throwable/log-fields (:error outcome)))))
                          nil)
                      (when-let [result (:result outcome)]
                        (assoc result :id id))))))

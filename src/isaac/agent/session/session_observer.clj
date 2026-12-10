@@ -2,6 +2,7 @@
   "Ordered, off-turn-path notification for session observers."
   (:require
     [isaac.agent.attention :as attention]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.module.loader :as module-loader]
     [isaac.foundation.nexus :as nexus]))
@@ -42,7 +43,8 @@
     (when-let [factory (observer-factory observer cfg)]
       ((factory cfg) (assoc event :session-id session-id)))
     (catch Throwable t
-      (log/error :session/observer-error :observer (name observer) :session-id session-id :error (.getMessage t))
+      (log/error :session/observer-error (merge {:observer (name observer) :session-id session-id}
+                                                (throwable/log-fields t)))
       (try
         (attention/maybe-notify-session-observer-failed! cfg session-id observer)
         (catch Throwable _ nil)))))

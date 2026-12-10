@@ -94,6 +94,63 @@
                 (worker/tick! {:now now})
                 (worker/await-idle!)))))))))
 
+(defn running-child-queue-starts-at [iso]
+  (ensure-wake-hook!)
+  (let [now (parse-iso iso)]
+    (g/assoc! :current-time now)
+    (session-steps/with-feature-config! "running child queue tick"
+      (fn []
+        (with-feature-fs
+          (fn []
+            (binding [memory/*now* now
+                      queue/*root* (root-dir)]
+              (nexus/-with-nested-nexus {:root (root-dir) :fs (mem-fs)}
+                (config/dangerously-install-config! (g/get :feature-config) "feature: running child queue tick")
+                ;; Claim and start, but do not await the parked provider.
+                (worker/tick! {:now now})))))))))
+
+(defn- running-child []
+  (with-feature-fs
+    #(binding [queue/*root* (root-dir)]
+       (first (filter (fn [record]
+                        (= :subagent (get-in record [:origin :kind])))
+                      (queue/all-turns))))))
+
+(defn running-child-waits-at-cycle [seconds expected]
+  (let [ready? (fn []
+                 (let [child (running-child)
+                       active (when (:resumed-by child)
+                                (with-feature-fs
+                                  #(binding [queue/*root* (root-dir)]
+                                     (some (fn [record]
+                                             (when (= (:resumed-by child) (:id record)) record))
+                                           (queue/all-turns)))))]
+                   (and child
+                        (= expected (:cycles (or active child)))
+                        (grover/waiting? (:session child)))))]
+    (helper/await-condition ready? (* 1000 seconds))
+    (g/should (ready?))
+    (g/assoc! :running-child-session (:session (running-child)))))
+
+(defn release-running-child []
+  (let [session (g/get :running-child-session)]
+    (when-not session (throw (ex-info "running child session not captured" {})))
+    (grover/release-wait! session)))
+
+(defn running-child-finishes []
+  (release-running-child)
+  (worker/await-idle! 5000))
+
+(g/after-scenario
+  (fn []
+    (when-let [session (g/get :running-child-session)]
+      (grover/release-wait! session))
+    ;; A failure before the first wait assertion still has a parked provider.
+    (when-let [child (running-child)]
+      (grover/release-wait! (:session child)))
+    (worker/await-idle! 5000)
+    (g/dissoc! :running-child-session)))
+
 (defonce ^:private live-scheduler* (atom nil))
 
 (defn- shutdown-live-scheduler! []
@@ -372,3 +429,13 @@
   isaac.agent.turn.queue-steps/latest-turn-on-session-matches)
 
 (defwhen "a turn is submitted with:" isaac.agent.turn.queue-steps/turn-submitted-with)
+
+(defwhen "the running child's turn queue starts at {s:string}"
+  isaac.agent.turn.queue-steps/running-child-queue-starts-at
+  "Starts the queue worker without awaiting its Grover-gated child; teardown releases the child gate.")
+(defthen "within {n:int} seconds the running child waits in cycle {n:int}"
+  isaac.agent.turn.queue-steps/running-child-waits-at-cycle)
+(defwhen "the running child's model is released"
+  isaac.agent.turn.queue-steps/release-running-child)
+(defwhen "the running child's model is released and its turn finishes"
+  isaac.agent.turn.queue-steps/running-child-finishes)

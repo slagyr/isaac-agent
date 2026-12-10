@@ -88,6 +88,26 @@
        :status   (:status result)
        :message  (result-message result)})))
 
+(def ^:private safe-error-identifiers
+  #{"content_filter" "content_policy_violation" "policy_violation" "safety_refusal"
+    "refusal" "refused" "permission_denied" "invalid_api_key" "invalid_request_error"
+    "authentication_error" "rate_limit_exceeded" "server_error"})
+
+(defn- safe-error-identifier [value]
+  (when (and (string? value)
+             (<= (count value) 64)
+             (contains? safe-error-identifiers value))
+    value))
+
+(defn -error-summary [result]
+  (let [body-error (get-in result [:body :error])
+        error-type (when (map? body-error) (safe-error-identifier (:type body-error)))
+        error-code (or (when (map? body-error) (safe-error-identifier (:code body-error)))
+                       (safe-error-identifier (get-in result [:body :code])))]
+    (cond-> {}
+      error-type (assoc :error-type error-type)
+      error-code (assoc :error-code error-code))))
+
 (defn- log-dispatch-result [p provider request result error-event response-event]
   (reset! last-result* result)
   (swap! results* conj result)
@@ -98,7 +118,8 @@
 
     (:error result)
     (do
-      (log/error error-event :provider provider :error (:error result) :status (:status result))
+      (log/error error-event (merge {:provider provider :error (:error result) :status (:status result)}
+                                  (-error-summary result)))
       (maybe-notify-broken! p provider request result))
 
     :else

@@ -9,6 +9,7 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.drive.weather :as weather]
     [isaac.foundation.fs :as fs]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.foundation.scheduler.runtime :as scheduler]
@@ -38,8 +39,7 @@
                                "turn-queue wake — empty snapshot, load from root")
           (catch Throwable t
             (log/warn :turn.queue/config-load-failed
-                      :id (:id record)
-                      :error (.getMessage t))
+                      (merge {:id (:id record)} (throwable/log-fields t)))
             nil)))
       {}))
 
@@ -90,8 +90,7 @@
                   (charge/build request)
                   (catch Throwable t
                     (log/warn :turn.queue/build-failed
-                              :id (:id record)
-                              :error (.getMessage t))
+                              (merge {:id (:id record)} (throwable/log-fields t)))
                     (assoc request :charge/type :charge)))]
     (assoc built
            :address-busy? (:busy? target)
@@ -130,7 +129,7 @@
     (if (or (:address-busy? charge)
             (and session-key (not (store/mark-in-flight! ss session-key))))
       (do (when-let [id (:held-id charge)]
-            (queue/update-turn! id {:state :held}))
+            (queue/transition-turn! id #{:queued :held :waiting-session :running} {:state :held}))
           {:held true})
       (let [reserved? (boolean session-key)
             resolved (pool/resolve-submitted (:config charge) (:resource-pools charge))
@@ -143,7 +142,7 @@
           (do (when reserved? (release-reservation! ss session-key))
               (if (= :hold (:reason decision))
                 (do (when-let [id (:held-id charge)]
-                      (queue/update-turn! id {:state :held}))
+                      (queue/transition-turn! id #{:queued :held :waiting-session :running} {:state :held}))
                     {:held true})
                 decision))
           (try
@@ -164,9 +163,8 @@
                    (bridge/dispatch! admitted))
                  (catch Throwable t
                    (log/warn :turn.queue/wake-failed
-                             :id (:id record)
-                             :error (.getMessage t))
-                   {:error :exception :message (.getMessage t)})
+                             (merge {:id (:id record)} (throwable/log-fields t)))
+                   {:error :exception :message (throwable/error-text t)})
                  (finally
                    ;; The drive releases leases on its normal path; this also
                    ;; covers early errors and exceptions.
@@ -178,10 +176,9 @@
               :error (:error result) :session (:session-key admitted))
     (if (still-held? result)
       (doseq [id ids]
-        (when (= :running (:state (queue/read-held id)))
-          (queue/update-turn! id {:state :held})))
+        (queue/transition-turn! id #{:running} {:state :held}))
       (doseq [id ids]
-        (queue/update-turn! id (cond-> {:state (if (= "suspended" (:stopReason result)) :suspended :finished)
+        (queue/transition-turn! id #{:running} (cond-> {:state (if (= "suspended" (:stopReason result)) :suspended :finished)
                                         :outcome (if (:error result) :error :ok)}
                                  (not= id (:id record)) (assoc :merged-into (:id record))
                                  (:error result) (assoc :reason (or (:message result) (name (:error result))))))
@@ -233,8 +230,7 @@
                  (process-record! now cfg record admitted)
                  (catch Throwable t
                    (log/warn :turn.queue/record-crashed
-                             :id (:id record)
-                             :error (.getMessage t)))
+                             (merge {:id (:id record)} (throwable/log-fields t))))
                  (finally
                    ;; Leave the registry on the way out, or a long-lived server
                    ;; keeps every finished turn's future (and result) forever.

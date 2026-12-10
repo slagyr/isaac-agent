@@ -7,6 +7,7 @@
   (:require
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.foundation.config.schema-base :as schema-base]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.module.lifecycle :as lifecycle]
     [isaac.foundation.schema.registered-in :as registered-in]))
@@ -64,9 +65,9 @@
                           nil
                           (catch Throwable t
                             (log/error :module/activation-failed
-                                       :error  (.getMessage t)
-                                       :impl   (name impl-key)
-                                       :module (name module-id))
+                                       (merge {:impl   (name impl-key)
+                                               :module (name module-id)}
+                                              (throwable/log-fields t)))
                             :failed))))]
       (when (or (= :failed activated) (= :failed required))
         :failed))))

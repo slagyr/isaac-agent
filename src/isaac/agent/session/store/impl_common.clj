@@ -505,57 +505,63 @@
 
 ;; region ----- Turn markers -----
 
-(defn- turn-marker-path-for [root session-id fs]
-  (if-let [loc (and fs (locate-session root session-id fs))]
-    (str (or (:dir loc) (session-dir root (:crew loc) session-id)) "/turn.edn")
-    (turn-marker-path root session-id)))
+(defn- turn-marker-path-for [root session-key fs]
+  (let [id (session-id session-key)]
+    (if-let [loc (and fs (locate-session root id fs))]
+      (str (or (:dir loc) (session-dir root (:crew loc) id)) "/turn.edn")
+      (turn-marker-path root id))))
 
-(defn record-turn-marker!* [root session-id marker fs]
-  (when-let [loc (and fs (locate-session root session-id fs))]
-    (let [path (str (or (:dir loc) (session-dir root (:crew loc) session-id)) "/turn.edn")]
-      (with-persist-lock session-id
-        (fn []
-          (atomic-spit! fs path (write-edn (assoc marker :session-id (str session-id)))))))))
+(defn record-turn-marker!* [root session-key marker fs]
+  (let [id (session-id session-key)]
+    (when-let [loc (and fs (locate-session root id fs))]
+      (let [path (str (or (:dir loc) (session-dir root (:crew loc) id)) "/turn.edn")]
+        (with-persist-lock id
+          (fn []
+            (atomic-spit! fs path (write-edn (assoc marker :session-id id)))))))))
 
-(defn request-cancel!* [root session-id fs]
-  (with-persist-lock session-id
-    (fn []
-      ;; Crew-aware resolution, exactly like record/get/clear (isaac-3mtu):
-      ;; live markers live at sessions/<crew>/<id>/turn.edn since isaac-b6w0;
-      ;; the 2-arity path is only the legacy fallback.
-      (let [path (turn-marker-path-for root session-id fs)]
-        (when (exists?* fs path)
-          (let [marker (edn/read-string (slurp* fs path))]
-            (atomic-spit! fs path (write-edn (assoc marker :cancelled true
-                                                    :session-id (str session-id))))
-            true))))))
+(defn request-cancel!* [root session-key fs]
+  (let [id (session-id session-key)]
+    (with-persist-lock id
+      (fn []
+        ;; Crew-aware resolution, exactly like record/get/clear (isaac-3mtu):
+        ;; live markers live at sessions/<crew>/<id>/turn.edn since isaac-b6w0;
+        ;; the 2-arity path is only the legacy fallback.
+        (let [path (turn-marker-path-for root id fs)]
+          (when (exists?* fs path)
+            (let [marker (edn/read-string (slurp* fs path))]
+              (atomic-spit! fs path (write-edn (assoc marker :cancelled true
+                                                      :session-id id)))
+              true)))))))
 
-(defn clear-turn-marker!* [root session-id fs]
-  (with-persist-lock session-id
-    (fn []
-      (doseq [path [(turn-marker-path-for root session-id fs)
-                    (turn-marker-path root session-id)
-                    (legacy-turn-marker-path root session-id)]]
-        (delete*! fs path)))))
+(defn clear-turn-marker!* [root session-key fs]
+  (let [id (session-id session-key)]
+    (with-persist-lock id
+      (fn []
+        (doseq [path [(turn-marker-path-for root id fs)
+                      (turn-marker-path root id)
+                      (legacy-turn-marker-path root id)]]
+          (delete*! fs path))))))
 
-(defn get-turn-marker* [root session-id fs]
-  (with-persist-lock session-id
-    (fn []
-      (let [path (turn-marker-path-for root session-id fs)]
-        (when (exists?* fs path)
-          (edn/read-string (slurp* fs path)))))))
+(defn get-turn-marker* [root session-key fs]
+  (let [id (session-id session-key)]
+    (with-persist-lock id
+      (fn []
+        (let [path (turn-marker-path-for root id fs)]
+          (when (exists?* fs path)
+            (edn/read-string (slurp* fs path))))))))
 
 (defn get-cancellation-marker*
   "Index-only marker lookup for the high-frequency cancellation poll. An
    unindexed id is not a known session; recovery of missing index entries
    remains the job of locate-session on the regular store paths."
-  [root session-id fs]
-  (when-let [crew (get-in (read-index fs root) [(str session-id) :crew])]
-    (with-persist-lock session-id
-      (fn []
-        (let [path (turn-marker-path root crew session-id)]
-          (when (exists?* fs path)
-            (edn/read-string (slurp* fs path))))))))
+  [root session-key fs]
+  (let [id (session-id session-key)]
+    (when-let [crew (get-in (read-index fs root) [id :crew])]
+      (with-persist-lock id
+        (fn []
+          (let [path (turn-marker-path root crew id)]
+            (when (exists?* fs path)
+              (edn/read-string (slurp* fs path)))))))))
 
 (defn- read-marker [fs path session-id]
   (with-persist-lock session-id

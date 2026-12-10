@@ -106,6 +106,13 @@
                                            session-key
                                            (select-keys opts [:crew :tags :cwd :origin])))])
 
+    (it "loads the root config when an embedded command receives a nil live config"
+      (let [loaded (atom 0)]
+        (with-redefs [loader/load-config! (fn [& _] (swap! loaded inc) synthetic-config)
+                      bridge/dispatch! (fake-dispatch! "Hello")]
+          (with-out-str (sut/run (assoc base-opts :message "Hi" :config nil))))
+        (should= 1 @loaded)))
+
     (it "returns 1 and mentions 'required' when --message is missing"
       (let [output (with-out-str
                      (should= 1 (sut/run base-opts)))]

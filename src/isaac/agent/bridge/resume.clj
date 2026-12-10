@@ -3,6 +3,7 @@
     [clojure.set :as set]
     [isaac.foundation.config.loader :as loader]
     [isaac.foundation.fs :as fs]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.resource-pool :as pool]
@@ -125,27 +126,38 @@
     ;; never re-appends the input.
     (store/append-message! session-store session-id
                             {:role "user" :content resume-note})
-    (binding [queue/*root* root]
-      (let [old-record (running-record-for-session session-id)
-            new-record (queue/enqueue! (cond-> (merge {:session session-id
-                                                :input   resume-note
-                                                :origin  {:kind :resume :source (:source marker)}
-                                                :root    root
-                                                :resource-pools (mapv (comp keyword :pool) (:leases marker))}
-                                                      (resumed-observers marker old-record))
-                                          old-record (assoc :resumes (:id old-record)
-                                                            :from (:from old-record)
-                                                            :for (:for old-record))))]
-        (when old-record
-          (queue/update-turn! (:id old-record)
-                              {:state      :finished
-                               :outcome    :interrupted
-                               :resumed-by (:id new-record)}))))
-    true
+     (binding [queue/*root* root]
+      (queue/with-turn-lock
+        (fn []
+          (let [old-record (or (running-record-for-session session-id)
+                               (some #(when (and (= (:turn-id marker) (:id %))
+                                                 (= session-id (:session %))
+                                                 (= :subagent (get-in % [:origin :kind]))) %)
+                                     (queue/all-turns)))
+                ;; Cancellation may have closed this child before the handoff.
+                resumable? (or (nil? old-record)
+                               (#{:running :suspended} (:state old-record)))
+                new-record (when resumable?
+                             (queue/enqueue!
+                               (cond-> (merge {:session session-id
+                                               :input resume-note
+                                               :origin {:kind :resume :source (:source marker)}
+                                               :root root
+                                               :resource-pools (mapv (comp keyword :pool) (:leases marker))}
+                                              (resumed-observers marker old-record))
+                                 old-record (assoc :resumes (:id old-record)
+                                                   :from (:from old-record)
+                                                   :for (:for old-record))
+                                 (and (nil? old-record) (:delivery-id marker))
+                                 (assoc :observer-turn-id (:delivery-id marker)))))]
+            (when (and old-record new-record)
+              (queue/transition-turn! (:id old-record) #{:running :suspended}
+                                      {:state :finished :outcome :interrupted
+                                       :resumed-by (:id new-record)}))
+            (boolean new-record)))))
     (catch Throwable t
       (log/warn :resume/enqueue-failed
-                :session session-id
-                :error (.getMessage t))
+                (merge {:session session-id} (throwable/log-fields t)))
       false)))
 
 (defn- clear-marker! [session-store root session-id]
@@ -216,11 +228,12 @@
                          (#{:running :suspended} (:state record))
                          (not (contains? marked (:session record))))]
         (let [parent (get-in record [:origin :parent])]
-          (queue/update-turn! (:id record) {:state :finished :outcome :failed})
           (log/warn :subagent/orphaned :parent parent :session (:session record) :turn-id (:id record))
           (observer/ensure-builtins!)
           (observer/notify! (keep observer/resolve-ref (:observers record))
-                            :on-turn-died {:request-id (:id record)} "interrupted by a restart"))))))
+                            :on-turn-died {:request-id (:id record)} "interrupted by a restart")
+          (queue/transition-turn! (:id record) #{:running :suspended}
+                                  {:state :finished :outcome :failed}))))))
 
 (defn resume-interrupted-turns!
   [{:keys [session-store root now cfg resume-window-ms]

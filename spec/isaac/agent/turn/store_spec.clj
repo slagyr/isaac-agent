@@ -18,6 +18,18 @@
       (should= {:id "one" :key "tide" :state :queued :already-accepted? true}
                (sut/submit! store {:id "two" :key "tide" :state :queued}))))
 
+  (it "only one of cancellation and claim may change a waiting turn"
+    (doseq [store [(sut/memory-store) (sut/file-store (fs/mem-fs) "/test/isaac")]]
+      (sut/submit! store {:id "one" :state :queued})
+      (let [claimed (sut/claim! store "one")]
+        (should= :running (:state claimed))
+        (should= nil (sut/transition-turn! store "one" #{:queued} {:state :finished :outcome :cancelled}))
+        (should= :running (:state (sut/read-turn store "one"))))
+      (sut/submit! store {:id "two" :state :queued})
+      (should= :cancelled (:outcome (sut/transition-turn! store "two" #{:queued}
+                                                         {:state :finished :outcome :cancelled})))
+      (should= nil (sut/claim! store "two"))))
+
   (it "allows exactly one concurrent claim on a queued file record"
     (let [store (sut/file-store (fs/mem-fs) "/test/isaac")]
       (sut/submit! store {:id "one" :state :queued})

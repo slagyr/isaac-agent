@@ -6,6 +6,7 @@
     [isaac.agent.bridge.cancellation :as bridge-cancel]
     [isaac.agent.bridge.core :as bridge]
     [isaac.agent.comm.memory :as memory-comm]
+    [isaac.agent.comm.protocol :as comm]
     [isaac.foundation.config.api :as config]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.config.resolve :as resolve]
@@ -134,6 +135,20 @@
     (g/assoc! :channel-events events)
     (g/assoc! :output output)))
 
+(defn bulletin-delivery-fails [kind]
+  (g/assoc! :bulletin-failure-kind (keyword kind)))
+
+(defn- with-bulletin-failure [f]
+  (if-let [kind (g/get :bulletin-failure-kind)]
+    (let [original comm/on-bulletin]
+      (with-redefs [comm/on-bulletin
+                    (fn [ch session-key bulletin]
+                      (if (= kind (:kind bulletin))
+                        (throw (IllegalStateException. "secret-token-123"))
+                        (original ch session-key bulletin)))]
+        (f)))
+    (f)))
+
 (defn- run-memory-dispatch! [root* cfg opts captured* content key-str]
   (let [result (atom nil)
         output (with-out-str
@@ -149,8 +164,9 @@
                                                  (fn [providers]
                                                    (merge-with merge providers (or (g/get :provider-configs) {}))))]
                                  (config/dangerously-install-config! cfg "spec")
-                                 (reset! result (bridge/dispatch! root*
-                                                                  (assoc opts :input content :session-key key-str :config cfg))))
+                                 (reset! result (with-bulletin-failure
+                                                  #(bridge/dispatch! root*
+                                                     (assoc opts :input content :session-key key-str :config cfg)))))
                                (catch Exception e
                                  (reset! result {:error :exception :message (.getMessage e)}))))))))))]
     [@result output]))
@@ -271,6 +287,8 @@
 (defn memory-comm-answers-on-exhaustion [policy]
   (let [normalized (keyword (str/replace (str policy) #"^:" ""))]
     (g/assoc! :memory-comm-exhaustion-policy normalized)))
+
+(defgiven "the {kind:string} bulletin cannot be delivered" isaac.agent.comm.comm-steps/bulletin-delivery-fails)
 
 (defgiven "the memory comm answers {policy:keyword} on exhaustion"
   isaac.agent.comm.comm-steps/memory-comm-answers-on-exhaustion

@@ -5,10 +5,12 @@
     [isaac.agent.charge :as charge]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.drive.weather :as weather]
+    [isaac.agent.drive.turn :as drive-turn]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
     [isaac.foundation.scheduler.runtime :as scheduler]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.session.store.sidecar]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.turn.queue :as queue]
     [isaac.agent.turn.worker :as sut]
@@ -40,6 +42,49 @@
                     store/clear-in-flight! (fn [_ _] nil)
                     pool/resolve-submitted (fn [_ _] {:resource-pools []})]
         (example))))
+
+  (it "does not revive a cancelled replacement when admission parks it"
+    (queue/enqueue! {:id "replacement" :session "scout" :state :held})
+    (queue/transition-turn! "replacement" #{:held} {:state :finished :outcome :cancelled})
+    (#'sut/admit! {:held-id "replacement" :address-busy? true})
+    (should= :finished (:state (queue/read-held "replacement")))
+    (should= nil (queue/claim! "replacement")))
+
+  (it "does not revive a cancelled replacement after a stale admission snapshot"
+    (queue/enqueue! {:id "replacement" :session "scout" :state :held})
+    (let [decision-read (promise) resume (promise)]
+      (with-redefs [pool/acquire-all! (fn [_ _]
+                                       (deliver decision-read true)
+                                       (deref resume 3000 nil)
+                                       {:error :busy :reason :hold})]
+        (let [admitting (future (#'sut/admit!
+                                 {:held-id "replacement" :resource-pools [] :config {} :session-key nil}))]
+          (try
+            (should= true (deref decision-read 3000 false))
+            (queue/transition-turn! "replacement" #{:held} {:state :finished :outcome :cancelled})
+            (deliver resume true)
+            (should= {:held true} (deref admitting 3000 nil))
+            (should= :finished (:state (queue/read-held "replacement")))
+            (finally (deliver resume true)))))))
+
+  (it "does not revive a cancelled replacement when a resource hold parks it"
+    (queue/enqueue! {:id "replacement" :session "scout" :state :held})
+    (queue/transition-turn! "replacement" #{:held} {:state :finished :outcome :cancelled})
+    (with-redefs [pool/acquire-all! (fn [_ _] {:error :busy :reason :hold})]
+      (#'sut/admit! {:held-id "replacement" :resource-pools [] :config {} :session-key nil}))
+    (should= :finished (:state (queue/read-held "replacement"))))
+
+  (it "does not revive a cancelled replacement when a running dispatch parks again"
+    (queue/enqueue! {:id "replacement" :session "scout" :state :running
+                     :origin {:kind :subagent :parent "bridge"}})
+    (with-redefs [bridge/dispatch! (fn [_]
+                                     (queue/transition-turn! "replacement" #{:running}
+                                                             {:state :finished :outcome :cancelled})
+                                     {:held true})]
+      (#'sut/process-record! (Instant/parse "2026-03-01T18:00:00Z") {} {:id "replacement"}
+                             {:session-key nil}))
+    (should= :cancelled (:outcome (queue/read-held "replacement")))
+    (should= :finished (:state (queue/read-held "replacement"))))
 
   (it "returns a worksite lease when the queue claim throws"
     (queue/enqueue! {:id "berth-1" :session "harbor" :input "Leave harbor"
@@ -93,6 +138,19 @@
         (await-settled! "berth-1"))
       (should= 1 (count @ran))
       (should= "berth-1" (:id (queue/read-held "berth-1")))))
+
+  (it "does not overwrite a cancelled child result during worker bookkeeping"
+    (queue/enqueue! {:id "resume-turn" :session "child" :input "Continue"
+                     :origin {:kind :resume} :observer-turn-id "old-child"})
+    (let [seen (atom nil)]
+      (with-redefs [bridge/dispatch! (fn [_]
+                                       (reset! seen (queue/update-turn! "resume-turn"
+                                                  {:state :finished :outcome :cancelled}))
+                                       {:stopReason "end_turn"})]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")})
+        (sut/await-idle!))
+      (should= :cancelled (:outcome @seen))
+      (should= :cancelled (:outcome (queue/read-held "resume-turn")))))
 
   (it "leaves a weather-parked child suspended until its resumed turn ends"
     (queue/enqueue! {:id "child-turn" :session "child" :input "Count moorings"
@@ -482,6 +540,35 @@
       (should= store (:session-store (first @swept)))
       (should= :sweep (:trigger (first @swept)))
       (should= (Instant/parse "2026-03-01T14:00:00Z") (:now (first @swept)))))
+
+  (it "re-drives a due auth-parked named child from its persisted session marker"
+    (let [root     "/test/isaac"
+          ss       (isaac.agent.session.store.sidecar/create-store root)
+          parked   (Instant/parse "2026-03-01T14:00:00Z")
+          swept-at (Instant/parse "2026-03-01T14:05:01Z")
+          seen     (atom [])
+          marker-path (str root "/sessions/scout/child-weather/turn.edn")]
+      (store/open-session! ss "Child Weather" {:crew "scout"})
+      (queue/enqueue! {:id "sidecar-child" :session "Child Weather"
+                       :input "Watch the tide" :origin {:kind :subagent :parent "bridge"}})
+      (with-redefs [bridge/dispatch!
+                    (fn [charge]
+                      (weather/stamp-weather! ss (:session-key charge)
+                        {:unavailable? true :reason :auth :retry-after-ms 300000}
+                        {:now parked :turn-id (:turn-id charge)}))]
+        (sut/tick! {:now parked})
+        (await-settled! "sidecar-child"))
+      (should= :suspended (:state (queue/read-held "sidecar-child")))
+      (should= true (fs/exists? (nexus/get :fs) marker-path))
+      (should= ["child-weather"] (mapv :session-id (store/turn-markers ss)))
+      (should= true (:suspended (store/get-turn-marker ss "Child Weather")))
+      (nexus/-with-nested-nexus {:sessions {:store ss}}
+        (with-redefs [drive-turn/run-turn! (fn [charge]
+                                            (swap! seen conj charge)
+                                            {:stopReason "end_turn"})]
+          (sut/sweep-tick! {:now swept-at})))
+      (should= ["sidecar-child"] (mapv :turn-id @seen))
+      (should= nil (store/get-turn-marker ss "Child Weather"))))
 
   (it "sweeps nothing when no session store is registered"
     (let [swept (atom [])]

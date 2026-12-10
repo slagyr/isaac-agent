@@ -111,6 +111,12 @@
   (let [p @atom*]
     (when p @p)))
 
+(defn delay-enabled? [] @delay-enabled*)
+(defn delay-started?
+  "True once a turn has entered the delay (await-delay-start returns at once before that)."
+  []
+  (boolean (some-> @delay-started* realized?)))
+
 (defn await-delay-start    [] (await-promise delay-started*))
 (defn release-delay!       [] (some-> @delay-release* (deliver true)))
 (defn await-delay-complete [] (await-promise delay-complete*))
@@ -216,7 +222,8 @@
         (cond-> {:error :api-error
                  :status (long (or (:status scripted) 500))
                  :message (or (:message scripted) (:content scripted) "http error")}
-          (:retry-after scripted) (assoc :retry-after (long (:retry-after scripted)))))
+          (:retry-after scripted) (assoc :retry-after (long (:retry-after scripted)))
+          (:code scripted) (assoc :body {:error {:code (:code scripted)}})))
 
       (= "error" (:type scripted))
       (api/normalize-error {:error (if (str/includes? (str/lower-case (or (:content scripted) "")) "context")

@@ -111,6 +111,23 @@
         (should= :cancelled (:error @result))
         (bridge/end-turn! "grover-cancel" turn)))
 
+    (it "reports the delay started only once a turn has entered it"
+      (sut/enable-delay!)
+      (should (sut/delay-enabled?))
+      (should-not (sut/delay-started?))
+      (let [turn   (bridge/begin-turn! "grover-started")
+            result (future (sut/chat {:model "echo" :messages [{:role "user" :content "Hi"}]}
+                                     "grover"
+                                     {:session-key "grover-started"}))]
+        (try
+          (helper/await-condition sut/delay-started? 10000)
+          (should (sut/delay-started?))
+          (should-not (realized? result))
+          (finally
+            (sut/release-delay!)
+            (deref result 10000 nil)
+            (bridge/end-turn! "grover-started" turn)))))
+
     (it "includes token counts"
       (let [resp (sut/chat {:model    "echo"
                             :messages [{:role "user" :content "Hi"}]}

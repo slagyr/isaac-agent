@@ -53,6 +53,9 @@
     [isaac.foundation.module.loader :as module-loader]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.memory :as memory]
+    [isaac.agent.tool.subagent :as subagent]
+    [isaac.agent.turn.submit :as turn-submit]
+    [isaac.agent.drive.observer :as observer]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.tool.registry :as tool-registry]
     [isaac.agent.resource-pool :as pool]
@@ -62,6 +65,13 @@
 (helper! isaac.agent.session.session-steps)
 
 (declare -drain-parked-turn! await-turn! loaded-config session-store)
+
+(def turn-wait-ms
+  "How long a step waits for a turn to finish (or to be held) before giving up."
+  30000)
+
+(def ^:private turn-timeout-message
+  (str "turn did not complete within " (quot turn-wait-ms 1000) " seconds"))
 
 (g/before-scenario
   (fn []
@@ -682,13 +692,16 @@
 
 (defn- complete-turn! [turn-result]
   (record-turn-result! turn-result)
+  ;; A Grover reply hold covers one reply; once its turn completes, later
+  ;; slow turns are no longer held by the scenario.
+  (g/dissoc! :grover-reply-hold-ms)
   (g/dissoc! :turn-future))
 
 (defn await-turn! []
   (when-let [turn-future (g/get :turn-future)]
-    (let [result (deref turn-future 30000 ::timeout)]
+    (let [result (deref turn-future turn-wait-ms ::timeout)]
       (when (= ::timeout result)
-        (throw (ex-info "turn did not complete within 30 seconds" {})))
+        (throw (ex-info turn-timeout-message {})))
       (complete-turn! result)
       (session-observer/drain-all!)
       (g/update! :turn-futures-by-session
@@ -846,6 +859,7 @@
     (g/dissoc! :pending-grover-responses)))
 
 (defn grover-holds-next-reply [ms]
+  (g/assoc! :grover-reply-hold-ms ms)
   (grover/hold-next-reply-ms! ms))
 
 (defn next-responses-stream [table]
@@ -1293,6 +1307,36 @@
     (when (realized? prior)
       (complete-turn! @prior))))
 
+(def ^:dynamic *finish-unheld-turn?*
+  "Blocking sends finish a first turn that the scenario does not hold.
+   Sends 'without waiting' bind this false and keep returning while it runs."
+  true)
+
+(defn- turn-held?
+  "True when the scenario itself keeps key-str's turn in flight: a Grover
+   wait-gate, the LLM-delay switch, a timed Grover reply hold, or a tool call
+   already started (cancel/suspend scenarios run endless tools). A turn that is
+   merely slow (a loaded machine) is not held."
+  [key-str events]
+  (boolean (or (grover/waiting? key-str)
+               (g/get :llm-delay-enabled?)
+               (g/get :grover-reply-hold-ms)
+               (some #(= "tool-call" (:event %)) @events))))
+
+(defn -settle-pending-send!
+  "A send whose turn did not finish within the first 50 ms deref. Only the first
+   turn is settled: a send queued behind an existing turn never awaits, since
+   :turn-future is that other turn. A blocking send waits until its turn either
+   finishes (then records it) or is held by the scenario (then stays parked);
+   the turn-start event alone is not a reason to stop waiting."
+  [turn-future existing-turn-future key-str events]
+  (when (nil? existing-turn-future)
+    (when *finish-unheld-turn?*
+      (helper/await-condition #(or (realized? turn-future) (turn-held? key-str events)) turn-wait-ms))
+    (when (and (realized? turn-future)
+               (not (grover/waiting? key-str)))
+      (await-turn!))))
+
 (defn normalize-feature-config [cfg]
   ;; Foundation normalizes entity tables from the cached schema. Keep the
   ;; already-loaded named pools even if that cache predates the pool descriptor.
@@ -1375,9 +1419,7 @@
              ;; parked so later steps can cancel, suspend, or assert
              ;; in-flight state. Fast error/success turns finish here so
              ;; subsequent When/Then steps see the delivery queue.
-             (when (and (realized? turn-future)
-                        (not (grover/waiting? key-str)))
-               (await-turn!)))
+             (-settle-pending-send! turn-future existing-turn-future key-str events))
            (do
              (when existing-turn-future
                (g/assoc! :turn-future existing-turn-future))
@@ -1435,9 +1477,9 @@
     (when (and (not (realized? turn-future))
                (grover/waiting? key-str))
       (grover/release-wait! key-str))
-    (let [result (deref turn-future 30000 ::timeout)]
+    (let [result (deref turn-future turn-wait-ms ::timeout)]
       (when (= ::timeout result)
-        (throw (ex-info "turn did not complete within 30 seconds" {})))
+        (throw (ex-info turn-timeout-message {})))
       (g/update! :turn-futures-by-session dissoc key-str)
       (when (= turn-future (g/get :turn-future))
         (complete-turn! result))))
@@ -1774,9 +1816,9 @@
     ;; future is one this step should never force to completion (isaac-n8uv),
     ;; only read whatever it has already persisted.
     (when-not (and (not (realized? turn-future)) (grover/waiting? key-str))
-      (let [result (deref turn-future 30000 ::timeout)]
+      (let [result (deref turn-future turn-wait-ms ::timeout)]
         (when (= ::timeout result)
-          (throw (ex-info "turn did not complete within 30 seconds" {:session key-str})))
+          (throw (ex-info turn-timeout-message {:session key-str})))
         (g/update! :turn-futures-by-session dissoc key-str)
         (when (= turn-future (g/get :turn-future))
           (complete-turn! result))))
@@ -2207,6 +2249,72 @@
     #(store/record-turn-marker! (session-store) session-name
                                 {:source :hail :delivery-id delivery-id :started-at 0})))
 
+(defn resumed-turn-driven-with-handle [handle]
+  (let [seen (atom nil)]
+    (with-feature-fs
+      (fn []
+        (binding [turn-queue/*root* (root-dir)]
+          (with-redefs [bridge/dispatch! (fn [charge] (reset! seen charge) {})
+                        store/mark-in-flight! (fn [& _] true)
+                        store/clear-in-flight! (fn [& _] nil)]
+            (turn-worker/tick! {:now (java.time.Instant/parse "2026-03-01T18:00:01Z")})
+            (turn-worker/await-idle!)))))
+    (g/should= handle (:turn-id @seen))))
+
+(defn no-orphaned-turn-markers []
+  (g/should= [] (with-feature-fs #(store/orphaned-turn-markers (session-store)))))
+
+(defn provider-called-times [n]
+  (g/should= (parse-long (str n)) (count (grover/requests))))
+
+(defn child-claimed-for-delivery [id session]
+  (with-feature-fs
+    (fn []
+      (binding [turn-queue/*root* (root-dir)]
+        (turn-queue/enqueue! {:id id :session session :input "Continue" :state :queued
+                              :origin {:kind :subagent :parent "main"}
+                              :observers [[:subagent "main" session "main" "echo"]]})
+        (turn-queue/claim! id))))
+  (g/assoc! :claimed-child {:id id :session session})
+  (g/assoc! :child-deliveries (atom [])))
+
+(defn cancel-claimed-child-before-write [id]
+  (when-not (= id (:id (g/get :claimed-child)))
+    (throw (ex-info "claimed child handle mismatch" {:id id})))
+  (with-feature-fs
+    (fn []
+      (binding [turn-queue/*root* (root-dir)]
+        (turn-queue/transition-turn! id #{:running} {:state :finished :outcome :cancelled})))))
+
+(defn claimed-child-delivery-runs []
+  (let [{:keys [id session]} (g/get :claimed-child)
+        deliveries (g/get :child-deliveries)]
+    (with-feature-fs
+      (fn []
+        (binding [turn-queue/*root* (root-dir)]
+          (with-redefs [turn-submit/submit! (fn [request] (swap! deliveries conj request))]
+            (observer/on-turn-ended ((subagent/observer-factory) ["main" session "main" "echo"])
+                                    {:request-id id :result {:ended-by :cancelled
+                                                            :usage {:requests 1}}} :ok)))))))
+
+(defn child-delivery-count [id n]
+  (g/should= id (:id (g/get :claimed-child)))
+  (g/should= (parse-long (str n)) (count @(g/get :child-deliveries))))
+
+(defn child-state-is [id state]
+  (g/should= (keyword state)
+             (with-feature-fs
+               #(binding [turn-queue/*root* (root-dir)]
+                  (:outcome (turn-queue/read-held id))))))
+
+(defn no-running-child-replacement [id]
+  (g/should (empty? (with-feature-fs
+                      #(binding [turn-queue/*root* (root-dir)]
+                         (filter (fn [record]
+                                   (and (= id (:observer-turn-id record))
+                                        (= :running (:state record))))
+                                 (turn-queue/all-turns)))))))
+
 (defn orphaned-turn-markers-are [table]
   (let [expected (set (map first (:rows table)))
         actual   (set (map :session-id (with-feature-fs #(store/orphaned-turn-markers (session-store)))))]
@@ -2297,6 +2405,17 @@
 
 (defgiven #"a turn marker exists for session \"([^\"]+)\" referencing delivery \"([^\"]+)\"" isaac.agent.session.session-steps/seed-turn-marker
   "Seeds an orphan turn marker (no live in-flight entry) referencing a hail delivery.")
+
+(defthen #"the resumed turn is driven with handle \"([^\"]+)\"" isaac.agent.session.session-steps/resumed-turn-driven-with-handle)
+(defthen "no orphaned turn markers remain" isaac.agent.session.session-steps/no-orphaned-turn-markers)
+(defthen "the provider was called {int} time" isaac.agent.session.session-steps/provider-called-times)
+
+(defgiven #"a child turn \"([^\"]+)\" on session \"([^\"]+)\" is claimed for delivery" isaac.agent.session.session-steps/child-claimed-for-delivery)
+(defwhen #"the turn \"([^\"]+)\" is cancelled after it was claimed and before its child writes" isaac.agent.session.session-steps/cancel-claimed-child-before-write)
+(defwhen "the claimed delivery runs" isaac.agent.session.session-steps/claimed-child-delivery-runs)
+(defthen #"the delivery for \"([^\"]+)\" was made (\d+) times" isaac.agent.session.session-steps/child-delivery-count)
+(defthen #"turn \"([^\"]+)\" is \"([^\"]+)\"" isaac.agent.session.session-steps/child-state-is)
+(defthen #"no replacement turn for \"([^\"]+)\" is running" isaac.agent.session.session-steps/no-running-child-replacement)
 
 (defthen "the orphaned turn markers are:" isaac.agent.session.session-steps/orphaned-turn-markers-are
   "Asserts the exact set of sessions whose turn markers have no live in-flight entry.")
@@ -2393,11 +2512,17 @@
 
 (defn- send-without-waiting! [content key-str coalesce-key]
   (let [running? (some? (g/get :turn-future))]
-    (user-sends-on-session content key-str nil nil coalesce-key)
+    (binding [*finish-unheld-turn?* false]
+      (user-sends-on-session content key-str nil nil coalesce-key))
     ;; Only the first send waits for Grover to own the in-flight marker.
     ;; A later send may already be parked while Grover's delay is starting;
     ;; waiting on that delay again can deadlock the waiting room.
     (when (and (not running?) (= 1 (count (or (g/get :turn-futures) []))))
+      ;; await-delay-start returns at once while the turn has not reached the
+      ;; delay yet; disabling the delay then lets the first turn run undelayed.
+      (when (grover/delay-enabled?)
+        (let [turn (first (g/get :turn-futures))]
+          (helper/await-condition #(or (grover/delay-started?) (realized? turn)) turn-wait-ms)))
       (grover/await-delay-start)
       (grover/disable-delay!))))
 
@@ -2416,8 +2541,8 @@
 (defn- await-send! [key-str turn-future]
   (when (and (not (realized? turn-future)) (grover/waiting? key-str))
     (grover/release-wait! key-str))
-  (when (= ::timeout (deref turn-future 30000 ::timeout))
-    (throw (ex-info "turn did not complete within 30 seconds" {}))))
+  (when (= ::timeout (deref turn-future turn-wait-ms ::timeout))
+    (throw (ex-info turn-timeout-message {}))))
 
 (defn turns-on-session-finish [key-str]
   (let [turn-futures (or (g/get :turn-futures) [])]

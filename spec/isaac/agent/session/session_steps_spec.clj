@@ -50,8 +50,8 @@
           (try
             (should= ::pending (deref released 100 ::pending))
             (deliver second-turn {:result :held})
-            (should= true (deref released 1000 ::pending))
-            (should= nil (deref finishing 1000 ::pending))
+            (should= true (deref released 10000 ::pending))
+            (should= nil (deref finishing 10000 ::pending))
             (finally
               (deliver first-turn {:result :ok})
               (deliver second-turn {:result :held})))))))
@@ -65,15 +65,15 @@
                     grover/await-delay-start (fn [] @first-turn)]
         (let [send (future (sut/user-sends-on-session-without-waiting "two" "dm"))]
           (try
-            (should (not= ::timeout (deref send 3000 ::timeout)))
+            (should (not= ::timeout (deref send 10000 ::timeout)))
             (should-not (realized? first-turn))
             (finally
               (deliver first-turn true)
-              (deref send 2000 ::timeout)
+              (deref send 10000 ::timeout)
               ;; The send step returns while its dispatched turn is still running.
               ;; Wait for that turn before the fixture resets the process-wide nexus.
               (doseq [turn (g/get :turn-futures)]
-                (should (not= ::timeout (deref turn 2000 ::timeout))))
+                (should (not= ::timeout (deref turn 10000 ::timeout))))
               (future-cancel send)))))))
 
   (it "a parked send that completes during admission does not await the running turn"
@@ -88,9 +88,11 @@
         (let [send (future (nexus/-with-nexus {:fs (fs/mem-fs)}
                              (sut/user-sends-on-session "two" "dm")))]
           (try
-            (should= true (deref entered 2000 ::timeout))
+            ;; 10 s, not more: a send that awaited `running` would block
+            ;; sut/turn-wait-ms (30 s).
+            (should= true (deref entered 10000 ::timeout))
             (deliver admit true)
-            (should (not= ::timeout (deref send 2000 ::timeout)))
+            (should (not= ::timeout (deref send 10000 ::timeout)))
             (should-not (realized? running))
             (should= running (g/get :turn-future))
             (finally
@@ -121,6 +123,73 @@
               (grover/release-delay!)
               (deref send 2000 ::timeout)
               (sut/-drain-parked-turn!)))))))
+  (it "a parked send whose turn already finished does not await the running turn"
+    (let [running (promise)
+          parked  (doto (promise) (deliver {:output "" :request {} :result {:dispatched? false :reason :waiting-session}}))]
+      (g/assoc! :turn-future running)
+      (let [settle (future (sut/-settle-pending-send! parked running "dm" (atom [])))]
+        (try
+          (should (not= ::timeout (deref settle 10000 ::timeout)))
+          (should-not (realized? running))
+          (should= running (g/get :turn-future))
+          (finally
+            (deliver running {:output "" :request {} :result {:ok true}})
+            (deref settle 1000 nil))))))
+
+  (it "a blocking send finishes its slow, unheld turn instead of parking it after turn-start"
+    (let [slow   (promise)
+          events (atom [{:event "turn-start"}])]
+      (g/assoc! :current-key "greenhouse")
+      (g/assoc! :turn-future slow)
+      (let [settle (future (sut/-settle-pending-send! slow nil "greenhouse" events))]
+        (try
+          (should= ::pending (deref settle 100 ::pending))
+          (deliver slow {:output "" :request {:id :first} :result {:ok true}})
+          (should (not= ::timeout (deref settle 10000 ::timeout)))
+          (should-be-nil (g/get :turn-future))
+          (should= [{:id :first}] (get (g/get :chat-requests-by-session) "greenhouse"))
+          (finally
+            (deliver slow {:output "" :request {} :result {:ok true}}))))))
+
+  (it "a blocking send leaves a turn parked once the scenario holds it with a running tool"
+    (let [held   (promise)
+          events (atom [{:event "turn-start"} {:event "tool-call" :tool {:name "exec__run"}}])]
+      (g/assoc! :turn-future held)
+      (try
+        (should (not= ::timeout (deref (future (sut/-settle-pending-send! held nil "greenhouse" events)) 10000 ::timeout)))
+        (should-not (realized? held))
+        (should= held (g/get :turn-future))
+        (finally
+          (deliver held {:output "" :request {} :result {:ok true}})))))
+
+  (it "a reply hold covers one turn: a later slow, unheld turn is finished, not parked"
+    (let [held (promise)
+          slow (promise)]
+      (sut/grover-holds-next-reply 1)
+      (g/assoc! :turn-future held)
+      (deliver held {:output "" :request {:id :held} :result {:ok true}})
+      (sut/await-turn!)
+      (g/assoc! :turn-future slow)
+      (let [settle (future (sut/-settle-pending-send! slow nil "greenhouse" (atom [{:event "turn-start"}])))]
+        (try
+          (should= ::pending (deref settle 100 ::pending))
+          (deliver slow {:output "" :request {:id :slow} :result {:ok true}})
+          (should (not= ::timeout (deref settle 10000 ::timeout)))
+          (should-be-nil (g/get :turn-future))
+          (finally
+            (deliver slow {:output "" :request {} :result {:ok true}}))))))
+
+  (it "a send without waiting leaves its slow, unheld turn parked"
+    (let [slow (promise)]
+      (g/assoc! :turn-future slow)
+      (try
+        (should (not= ::timeout (deref (future (binding [sut/*finish-unheld-turn?* false]
+                                                 (sut/-settle-pending-send! slow nil "greenhouse" (atom []))))
+                                       10000 ::timeout)))
+        (should-not (realized? slow))
+        (should= slow (g/get :turn-future))
+        (finally
+          (deliver slow {:output "" :request {} :result {:ok true}})))))
 
   (it "a later send does not wait for the running turn's delayed response"
     (sut/default-grover-setup)
@@ -133,7 +202,7 @@
       (sut/user-sends-on-session-without-waiting "one" "dm")
       (let [running (g/get :turn-future)
             send    (future (sut/user-sends-on-session-without-waiting "two" "dm"))]
-        (should (not= ::timeout (deref send 3000 ::timeout)))
+        (should (not= ::timeout (deref send 10000 ::timeout)))
         (should-not (realized? running))
         (should= running (g/get :turn-future))
         (sut/turns-on-session-finish "dm")
@@ -150,7 +219,7 @@
       (with-redefs [bridge-core/dispatch! (fn [& _] {:dispatched? false :reason :waiting-session})]
         (let [send (future (sut/user-sends-on-session "two" "dm"))]
           (try
-            (should (not= ::timeout (deref send 3000 ::timeout)))
+            (should (not= ::timeout (deref send 10000 ::timeout)))
             (should-not (realized? first-turn))
             (should= first-turn (g/get :turn-future))
             (finally

@@ -2,6 +2,9 @@
   (:require
     [isaac.agent.bridge.core :as bridge]
     [isaac.agent.bridge.resume :as sut]
+    [isaac.agent.tool.fs-bounds]
+    [isaac.agent.tool.subagent]
+    [isaac.agent.turn.submit]
     [isaac.foundation.config.api :as config]
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.drive.turn :as drive-turn]
@@ -126,6 +129,50 @@
       (should= 0 (:dropped entry)))
     (should= nil (store/get-turn-marker (store/registered-store) "logbook")))
 
+  (it "links the original before cancellation of the replacement can complete"
+    (helper/create-session! test-root "scout")
+    (queue/enqueue! {:id "old" :session "scout" :state :suspended
+                     :origin {:kind :subagent :parent "bridge"}})
+    (let [enqueued (promise) release (promise) delivered (atom [])
+          actual-enqueue queue/enqueue!]
+      (with-redefs [queue/enqueue! (fn [record]
+                                     (let [created (actual-enqueue (assoc record :id "new"))]
+                                       (deliver enqueued true)
+                                       (when-not (deref release 3000 false)
+                                         (throw (ex-info "resume gate timed out" {})))
+                                       created))
+                    isaac.agent.tool.fs-bounds/root (constantly test-root)
+                    isaac.agent.tool.fs-bounds/session-store (constantly (store/registered-store))
+                    isaac.agent.turn.submit/submit! (fn [request] (swap! delivered conj request))]
+        (let [resuming (future (#'sut/enqueue-resume-turn!
+                                {:session-store (store/registered-store) :root test-root :cfg {}}
+                                "scout" {:turn-id "old" :observers [[:subagent "bridge" "scout" "scout" "parrot"]]}))]
+          (try
+            (should= true (deref enqueued 3000 false))
+            (let [cancelling (future (isaac.agent.tool.subagent/cancel-tool
+                                     {"session_key" "bridge" "handle" "old"}))]
+              ;; A cancelled replacement without the old-record link produces no delivery.
+              ;; Force the cancellation path to finish before releasing the enqueue gate.
+              (let [before (deref cancelling 250 :pending)]
+                (deliver release true)
+                (should= true (deref resuming 3000 false))
+                (let [after (deref cancelling 3000 nil)]
+                  (should= {:result "Child cancelled."} after)
+                  (should= :pending before)
+                  (should= :cancelled (:outcome (queue/read-held "old")))
+                  (should= :cancelled (:outcome (queue/read-held "new")))
+                  (should= 1 (count @delivered)))))
+            (finally (deliver release true)))))))
+
+  (it "does not enqueue a replacement for a child cancelled before resume"
+    (helper/create-session! test-root "scout")
+    (queue/enqueue! {:id "old" :session "scout" :state :finished :outcome :cancelled
+                     :origin {:kind :subagent :parent "bridge"}})
+    (should= false (#'sut/enqueue-resume-turn!
+                     {:session-store (store/registered-store) :root test-root :cfg {}}
+                     "scout" {:turn-id "old" :observers [[:subagent "bridge" "scout" "scout" "parrot"]]}))
+    (should= 1 (count (binding [queue/*root* test-root] (queue/all-turns)))))
+
   (it "closes the stuck :running record a marker-backed resume replaces (isaac-ziqg)"
     (helper/create-session! test-root "logbook")
     (queue/enqueue! {:id "t-orig" :session "logbook" :input "Daily check" :state :running})
@@ -231,6 +278,27 @@
     (let [record (first (binding [queue/*root* test-root] (queue/list-held)))]
       (should= [[:subagent "bridge" "child" "scout" "parrot"]] (:observers record))
       (should= "child-turn" (:observer-turn-id record))))
+
+  (it "closes the original suspended child when weather resumes it"
+    (helper/create-session! test-root "scout")
+    (queue/enqueue! {:id "child-turn" :session "scout" :input "Survey" :state :suspended
+                     :cycles 3 :origin {:kind :subagent :parent "bridge"}
+                     :observers [[:subagent "bridge" "scout" "scout" "parrot"]]})
+    (store/record-turn-marker! (store/registered-store) "scout"
+                               {:session-id "scout" :suspended true :source :weather
+                                :retry-at "2026-04-21T09:59:00Z" :turn-id "child-turn"
+                                :observers [[:subagent "bridge" "scout" "scout" "parrot"]]})
+    (sut/resume-interrupted-turns! {:session-store (store/registered-store)
+                                    :root test-root :cfg {}
+                                    :now (Instant/parse "2026-04-21T10:00:00Z")})
+    (let [records (binding [queue/*root* test-root] (queue/all-turns))
+          old (first (filter #(= "child-turn" (:id %)) records))
+          replacement (first (remove #(= "child-turn" (:id %)) records))]
+      (should= :finished (:state old))
+      (should= :interrupted (:outcome old))
+      (should= (:id replacement) (:resumed-by old))
+      (should= "child-turn" (:observer-turn-id replacement))
+      (should (contains? #{:queued :held} (:state replacement)))))
 
   (it "carries the interrupted record's observers when the restart marker has none"
     (helper/create-session! test-root "bean-demo")

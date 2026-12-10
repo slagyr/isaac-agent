@@ -1,11 +1,16 @@
 (ns isaac.agent.drive.turn-compaction-spec
   (:require
+    [isaac.agent.comm.protocol :as comm]
+    [isaac.foundation.fs :as fs]
+    [isaac.foundation.nexus :as nexus]
     [isaac.agent.drive.turn-compaction :as sut]
+    [isaac.agent.session.store.memory :as memory-store]
+    [isaac.agent.session.store.spi :as store]
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.session.compaction :as compaction]
     [isaac.foundation.logger :as log]
     [isaac.foundation.marigold :as marigold]
-    [speclj.core :refer [describe it should= should-not-be-nil]]))
+    [speclj.core :refer [around describe it should should= should-not should-not-be-nil]]))
 
 (deftype StoppingProvider [name cfg]
   api/Api
@@ -30,3 +35,74 @@
             (should-not-be-nil entry)
             (should= :max-attempts (:reason entry))
             (should= 4 (:attempt entry))))))))
+
+(deftype ThrowingBulletinComm [kind])
+
+(extend ThrowingBulletinComm
+  comm/Comm
+  (merge comm/defaults
+         {:on-bulletin (fn [ch _ bulletin]
+                         (when (= (.-kind ch) (:kind bulletin))
+                           (throw (IllegalStateException. "secret-token-123"))))}))
+
+(defn- assert-bulletin-warning [kind session-key]
+  (let [warnings (filter #(= :comm/bulletin-failed (:event %)) @log/captured-logs)
+        entry (first warnings)]
+    (should= 1 (count warnings))
+    (should= :warn (:level entry))
+    (should= session-key (:session entry))
+    (should= kind (:kind entry))
+    (should= "java.lang.IllegalStateException" (:ex-class entry))
+    (should-not (contains? entry :error))
+    (should-not (contains? entry :root-error))
+    (should-not (re-find #"secret-token-123" (pr-str entry)))))
+
+(describe "advisory compaction bulletins"
+  (around [example]
+    (nexus/-with-nexus {:fs (fs/mem-fs)} (example)))
+  (it "keeps compacting when its start notice cannot be delivered"
+    (let [called (atom 0)
+          result (atom nil)
+          ss (memory-store/create-store)
+          provider (->StoppingProvider marigold/starcore {:api marigold/sky-api})]
+      (log/capture-logs (store/open-session! ss "start-lost" {:crew "main"}))
+      (with-redefs [compaction/compact! (fn [& _] (swap! called inc) {:error :rate-limited})]
+        (log/capture-logs
+          (reset! result (sut/perform-compaction! "start-lost" 1 800
+                       {:comm (->ThrowingBulletinComm :compaction/start)
+                        :session-store ss :context-window 1000 :model "test-model" :provider provider}))
+          (should= 1 @called)
+          (should= :rate-limited (:error @result))
+          (assert-bulletin-warning :compaction/start "start-lost")))))
+
+  (it "returns the real compaction failure when its failure notice cannot be delivered"
+    (let [provider (->StoppingProvider marigold/starcore {:api marigold/sky-api})
+          ss (memory-store/create-store)]
+      (log/capture-logs (store/open-session! ss "failure-lost" {:crew "main"}))
+      (with-redefs [compaction/compact! (fn [& _] {:error :rate-limited})]
+        (log/capture-logs
+          (let [result (sut/perform-compaction! "failure-lost" 1 800
+                         {:comm (->ThrowingBulletinComm :compaction/failure)
+                          :session-store ss :context-window 1000
+                          :model "test-model" :provider provider})]
+            (should= :rate-limited (:error result))
+            (should= 1 (get-in (store/get-session ss "failure-lost")
+                               [:compaction :consecutive-failures]))
+            (assert-bulletin-warning :compaction/failure "failure-lost"))))))
+
+  (it "keeps a successful splice when its success notice cannot be delivered"
+    (let [provider (->StoppingProvider marigold/starcore {:api marigold/sky-api})
+          ss (memory-store/create-store)]
+      (log/capture-logs (store/open-session! ss "success-lost" {:crew "main"}))
+      (with-redefs [compaction/compact! (fn [& _] {:summary "Saved"})
+                    compaction/estimate-prompt-tokens (fn [& _] 400)]
+        (log/capture-logs
+          (sut/perform-compaction! "success-lost" 1 800
+                {:comm (->ThrowingBulletinComm :compaction/success)
+                 :session-store ss :context-window 1000
+                 :model "test-model" :provider provider})
+          (should= 0 (get-in (store/get-session ss "success-lost")
+                             [:compaction :consecutive-failures]))
+          (should (some #(= :session/compaction-completed (:event %)) @log/captured-logs))
+          (assert-bulletin-warning :compaction/success "success-lost")))))
+)

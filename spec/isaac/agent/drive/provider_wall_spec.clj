@@ -16,6 +16,28 @@
       (should= 300000 (:retry-after-ms classified))
       (should (str/includes? (:message classified) "api:access"))))
 
+  (it "does not retry a 403 whose nested error code identifies a policy refusal"
+    (let [result {:error :api-error :status 403
+                  :body {:error {:type "content_policy_violation" :code "content_filter"
+                                 :message "sensitive user content"}}}
+          normalized (sut/normalize result {} "grok")]
+      (should= :refused (:reason (sut/classify result {} "grok")))
+      (should= :refused (:reason normalized))
+      (should= :api-error (:error normalized))
+      (should-not (:unavailable? normalized))
+      (should-be-nil (sut/fallback-weather result {} "grok"))))
+
+  (it "recognizes a top-level provider error code without relying on the message"
+    (let [result {:error :api-error :status 403
+                  :body {:code "content_policy_violation" :error "sensitive user text"}}]
+      (should= :refused (:reason (sut/normalize result {} "grok")))
+      (should-be-nil (sut/fallback-weather result {} "grok"))))
+
+  (it "does not mistake a policy keyword in a 403 message for a refusal"
+    (let [result {:error :api-error :status 403
+                  :body {:error {:type "permission_denied" :message "policy: credentials revoked"}}}]
+      (should= :auth (:reason (sut/classify result {} "grok")))))
+
   (it "classifies 401 http errors as auth unavailability"
     (let [result {:error :api-error :status 401 :message "Unauthorized"}]
       (should= {:unavailable? true

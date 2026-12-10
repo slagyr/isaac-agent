@@ -1,10 +1,13 @@
 (ns isaac.agent.drive.turn-spec
   (:require
+    [cheshire.core :as json]
+    [clojure.string :as str]
     [isaac.agent.llm.turn-instructions :as turn-instructions]
     [isaac.agent.api]
     [isaac.agent.bridge.cancellation :as bridge]
     [isaac.agent.comm.memory :as memory-comm]
     [isaac.agent.comm.null :as null-comm]
+    [isaac.agent.comm.protocol :as comm]
     [isaac.foundation.config.api :as config]
     [isaac.agent.drive.dispatch :as dispatch]
     [isaac.agent.drive.fallback :as fallback]
@@ -31,6 +34,7 @@
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.builtin :as builtin]
     [isaac.agent.tool.registry :as tool-registry]
+    [isaac.agent.tool.subagent :as subagent]
     [isaac.agent.turn.queue :as turn-queue]
     [isaac.agent.resource-pool :as pool]
     [speclj.core :refer [around describe it should should-be-nil should-not should-not-be-nil should-throw should=]]))
@@ -44,6 +48,55 @@
     (tool-registry/register! {:name "lens__catalog" :description "Catalog" :parameters {} :handler (fn [_] {:result "ok"})})
     (tool-registry/register! {:name "lens__read" :description "Read" :parameters {} :handler (fn [_] {:result "ok"})})
     ["lens__catalog" "lens__read"]))
+
+(deftype AckFailingComm [turn-ends])
+
+(extend AckFailingComm
+  comm/Comm
+  (merge comm/defaults
+         {:on-bulletin (fn [_ _ bulletin]
+                         (when (= :dispatch/ack (:kind bulletin))
+                           (throw (IllegalStateException. "wire said secret-token-123"))))
+          :on-turn-end (fn [this _ result] (swap! (.-turn-ends this) conj result))}))
+
+(deftype FinalDeliveryFailingComm [failure replies ends])
+
+(extend FinalDeliveryFailingComm
+  comm/Comm
+  (merge comm/defaults
+         {:on-reply (fn [this _ text]
+                      (swap! (.-replies this) conj text)
+                      (when (= :reply (.-failure this))
+                        (throw (IllegalStateException. "secret-token-123"))))
+          :on-turn-end (fn [this _ result]
+                         (swap! (.-ends this) conj result)
+                         (when (= :end (.-failure this))
+                           (throw (IllegalStateException. "secret-token-123"))))}))
+
+(defn- ack-failures []
+  (filter #(= :dispatch/ack-failed (:event %)) @log/captured-logs))
+
+(defn- should-log-one-ack-failure [session-key]
+  (let [entries (ack-failures)
+        entry   (first entries)]
+    (should= 1 (count entries))
+    (should= :warn (:level entry))
+    (should= session-key (:session entry))
+    (should= "java.lang.IllegalStateException" (:ex-class entry))
+    (should-not (contains? entry :error))
+    (should-not (re-find #"secret-token-123" (pr-str entry)))))
+
+(defn- should-log-one-final-delivery-failure [event session-key]
+  (let [entries (filter #(= event (:event %)) @log/captured-logs)
+        entry   (first entries)]
+    (should= 1 (count entries))
+    (should= :warn (:level entry))
+    (should= session-key (:session entry))
+    (should= "java.lang.IllegalStateException" (:ex-class entry))
+    (should-not (contains? entry :error))
+    (should-not (contains? entry :root-error))
+    (should-not (contains? entry :root-ex-class))
+    (should-not (re-find #"secret-token-123" (pr-str entry)))))
 
 (describe "dispatch acknowledgement timing"
   (it "saves the delivered acknowledgement after the user's message with the dispatcher model"
@@ -83,6 +136,65 @@
                                         :dispatch-ack-delay-ms 10000} comm "harbor")]
       ((:cancel! control))
       (should= [] @events)))
+  (it "sends a spent-delay acknowledgement before a reply can cancel it"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+    (let [events  (atom [])
+          ss      (memory-store/create-store)
+          _       (store/open-session! ss "ack-now" {:crew "cordelia"})
+          control (#'sut/dispatch-ack! {:dispatch-ack "On it."
+                                        :dispatch-ack-model "quick"
+                                        :session-store ss
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 0}
+                                       (memory-comm/channel events) "ack-now")]
+      ((:cancel! control))
+      (deref (:pending control) 1000 nil)
+      (should= [["bulletin" "dispatch/ack" "On it."]] (mapv (juxt :event :kind :text) @events))
+      (should= ["session" "ack"] (mapv :type (store/get-transcript ss "ack-now"))))))
+  (it "holds a positive-delay acknowledgement until its delay passes"
+    (let [events  (atom [])
+          control (#'sut/dispatch-ack! {:dispatch-ack "On it."
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 300}
+                                       (memory-comm/channel events) "ack-later")]
+      (should= [] @events)
+      (deref (:pending control) 2000 nil)
+      (should= [["bulletin" "dispatch/ack" "On it."]] (mapv (juxt :event :kind :text) @events))))
+  (it "cancels a positive-delay acknowledgement when the assistant message comes first"
+    (let [events  (atom [])
+          control (#'sut/dispatch-ack! {:dispatch-ack "On it."
+                                        :dispatch-start-ns (System/nanoTime)
+                                        :dispatch-ack-delay-ms 300}
+                                       (memory-comm/channel events) "ack-beaten")]
+      ((:before-assistant! control))
+      (should (future-cancelled? (:pending control)))
+      (should= [] @events)))
+  (it "logs and drops a spent-delay acknowledgement whose bulletin throws"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+    (let [ss (memory-store/create-store)
+          _  (store/open-session! ss "ack-broken" {:crew "cordelia"})]
+      (log/capture-logs
+        (let [control (#'sut/dispatch-ack! {:dispatch-ack "On it."
+                                            :session-store ss
+                                            :dispatch-start-ns (System/nanoTime)
+                                            :dispatch-ack-delay-ms 0}
+                                           (->AckFailingComm (atom [])) "ack-broken")]
+          (should-be-nil (deref (:pending control) 1000 :timeout))
+          (should-log-one-ack-failure "ack-broken")))
+      (should= ["session"] (mapv :type (store/get-transcript ss "ack-broken"))))))
+  (it "logs and drops a positive-delay acknowledgement whose bulletin throws"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+    (let [ss (memory-store/create-store)
+          _  (store/open-session! ss "ack-broken-later" {:crew "cordelia"})]
+      (log/capture-logs
+        (let [control (#'sut/dispatch-ack! {:dispatch-ack "On it."
+                                            :session-store ss
+                                            :dispatch-start-ns (System/nanoTime)
+                                            :dispatch-ack-delay-ms 50}
+                                           (->AckFailingComm (atom [])) "ack-broken-later")]
+          (should-be-nil (deref (:pending control) 2000 :timeout))
+          (should-log-one-ack-failure "ack-broken-later")))
+      (should= ["session"] (mapv :type (store/get-transcript ss "ack-broken-later"))))))
   (it "sends no bulletin when the dispatcher has no ack"
     (let [events (atom [])]
       (should-be-nil (#'sut/dispatch-ack! {} (memory-comm/channel events) "harbor"))
@@ -1559,8 +1671,13 @@
               (should-not-be-nil entry)
               (should= :error (:level entry))
               (should= "crashy" (:session entry))
+              (should= "java.lang.Exception" (:error entry))
+              (should= "java.lang.Exception" (:ex-class entry))
+              (should-be-nil (:root-ex-class entry))
+              (should= "java.lang.Exception" (:ex-class result))
               (should= "error" (:type last-e))
-              (should= "wire format mismatch" (:content last-e)))))))
+              (should= "wire format mismatch" (:content last-e))
+              (should= "java.lang.Exception" (:ex-class last-e)))))))
 
     (it "records a closing error when a non-Exception Throwable escapes the turn"
       (helper/create-session! test-dir "crashy-err" {:crew "main"})
@@ -1585,6 +1702,91 @@
             (should= "stack overflow" (:message result))
             (should= "error" (:type last-e))
             (should= "stack overflow" (:content last-e))))))
+
+    (it "completes the turn with its reply when the acknowledgement bulletin throws"
+      (helper/create-session! test-dir "ack-crash" {:crew "main"})
+      (let [turn-ends (atom [])
+            provider  (->TestProvider marigold/quantum-anvil {:api marigold/anvil-api})
+            charge    {:charge/type           :charge
+                       :session-key           "ack-crash"
+                       :input                 "scan"
+                       :root                  test-dir
+                       :session-store         (store/registered-store)
+                       :comm                  (->AckFailingComm turn-ends)
+                       :crew                  "main"
+                       :model                 "test-model"
+                       :provider              provider
+                       :soul                  "You are Isaac."
+                       :context-window        4096
+                       :dispatch-ack          "On it."
+                       :dispatch-start-ns     (System/nanoTime)
+                       :dispatch-ack-delay-ms 0}]
+        (with-redefs [turn-request/build-turn (fn [c] (base-execution-ctx provider c))
+                      tool-loop/run           (fn [& _] {:response {:content "Land ho ahead" :model "test-model" :tool-calls []
+                                                                    :stop-reason :end-turn
+                                                                    :usage {:prompt-tokens 1 :output-tokens 1}}
+                                                         :usage {:requests 1 :prompt-tokens 1 :output-tokens 1}
+                                                         :tool-calls []})
+                      sut/process-response!   (fn [& _] nil)]
+          (log/capture-logs
+            (let [result (sut/run-turn! charge)
+                  ended  (first @turn-ends)]
+              (should-be-nil (:error result))
+              (should= "Land ho ahead" (or (:content result) (get-in result [:response :content])))
+              (should= 1 (count @turn-ends))
+              (should= "Land ho ahead" (or (:content ended) (get-in ended [:response :content])))
+              (should-log-one-ack-failure "ack-crash"))))))
+
+    (it "preserves the completed reply when final reply delivery throws"
+      (helper/create-session! test-dir "reply-lost" {:crew "main"})
+      (let [provider (->TestProvider marigold/quantum-anvil {:api marigold/anvil-api})
+            replies (atom [])
+            ends (atom [])
+            ch (->FinalDeliveryFailingComm :reply replies ends)
+            charge {:charge/type :charge :session-key "reply-lost" :input "scan"
+                    :root test-dir :session-store (store/registered-store)
+                    :comm ch :crew "main" :model "test-model" :provider provider
+                    :soul "You are Isaac." :context-window 4096}]
+        (with-redefs [turn-request/build-turn (fn [c] (base-execution-ctx provider c))
+                      tool-loop/run (fn [_ _ _ _ opts]
+                                      ((:on-cycle opts) :end 1 {:content "Land ho"})
+                                      {:response {:content "Land ho" :model "test-model" :tool-calls []
+                                                  :stop-reason :end-turn :usage {:prompt-tokens 1 :output-tokens 1}}
+                                       :usage {:requests 1 :prompt-tokens 1 :output-tokens 1} :tool-calls []})
+                      sut/process-response! (fn [& _] nil)]
+          (log/capture-logs
+            (let [result (sut/run-turn! charge)]
+              (should-be-nil (:error result))
+              (should= 1 (count @replies))
+              (should= ["Land ho"] @replies)
+              (should= 1 (count @ends))
+              (should-be-nil (:error (first @ends)))
+              (should-not (= "error" (:type (last (helper/get-transcript test-dir "reply-lost")))))
+              (should= 0 (count (filter #(= :session/turn-failed (:event %)) @log/captured-logs)))
+              (should-log-one-final-delivery-failure :comm/reply-failed "reply-lost"))))))
+
+    (it "delivers the final turn-end only once even when delivery throws"
+      (helper/create-session! test-dir "turn-end-lost" {:crew "main"})
+      (let [provider (->TestProvider marigold/quantum-anvil {:api marigold/anvil-api})
+            replies (atom [])
+            ends (atom [])
+            ch (->FinalDeliveryFailingComm :end replies ends)
+            charge {:charge/type :charge :session-key "turn-end-lost" :input "scan"
+                    :root test-dir :session-store (store/registered-store)
+                    :comm ch :crew "main" :model "test-model" :provider provider
+                    :soul "You are Isaac." :context-window 4096}]
+        (with-redefs [turn-request/build-turn (fn [c] (base-execution-ctx provider c))
+                      tool-loop/run (fn [& _] {:response {:content "Land ho" :model "test-model" :tool-calls []
+                                                          :stop-reason :end-turn :usage {:prompt-tokens 1 :output-tokens 1}}
+                                               :usage {:requests 1 :prompt-tokens 1 :output-tokens 1}
+                                               :tool-calls []})
+                      sut/process-response! (fn [& _] nil)]
+          (log/capture-logs
+            (should-be-nil (:error (sut/run-turn! charge)))
+            (should= 1 (count @ends))
+            (should-be-nil (:error (first @ends)))
+            (should= 0 (count (filter #(= :session/turn-failed (:event %)) @log/captured-logs)))
+            (should-log-one-final-delivery-failure :comm/turn-end-failed "turn-end-lost")))))
 
     (it "fires submitted observers around a successful turn"
       (helper/create-session! test-dir "lookout-ok" {:crew "main"})
@@ -1758,7 +1960,7 @@
                   entry  (first (filter #(= :turn/observer-failed (:event %)) @log/captured-logs))]
               (should= :exception (:error result))
               (should= :warn (:level entry))
-              (should= "lookout exploded" (:error entry)))))
+              (should= "java.lang.Exception" (:error entry)))))
         (should= [[:died "fog rolled in"]] @events)))
 
     (it "fires an ambient observer on a turn with no submitted observers"
@@ -1870,7 +2072,7 @@
                     entry  (first (filter #(= :turn/observer-failed (:event %)) @log/captured-logs))]
                 (should-be-nil (:error result))
                 (should= :warn (:level entry))
-                (should= "crow's nest exploded" (:error entry)))))
+                (should= "java.lang.Exception" (:error entry)))))
           (finally
             (observer/clear-ambient!)))
         (should= [:submitted-started :ambient-ended [:submitted-ended :ok]] @events)))
@@ -2467,6 +2669,189 @@
   {:tool-calls [{:id (str "tc" prompt) :name "read" :arguments {}}]
    :usage      {:prompt-tokens prompt :output-tokens output}})
 
+(describe "running subagent cycle counts"
+  (around [example]
+    (nexus/-with-nexus {:root test-dir :fs (fs/mem-fs)}
+      (helper/with-memory-store (example))))
+
+  (it "shows each cycle start in the child's list before its turn finishes"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [record  (atom {:id "scout-turn" :session "scout" :state :running
+                         :started-at (str (java.time.Instant/now))
+                         :origin {:kind :subagent :parent "bridge"}})
+          writes  (atom [])
+          seen    (atom [])
+          result  {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                              :usage {:prompt-tokens 1 :output-tokens 1}}
+                   :usage {:requests 2 :prompt-tokens 2 :output-tokens 2} :tool-calls []}
+          ctx     (base-execution-ctx (->TestProvider "test" {})
+                                      {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                       :context-window 128000 :origin {:kind :subagent :parent "bridge"}
+                                       :turn-id "scout-turn"})]
+      (with-redefs [turn-queue/all-turns (fn [] [@record])
+                    turn-queue/update-turn! (fn [id attrs]
+                                              (swap! writes conj [id attrs])
+                                              (swap! record merge attrs))
+                    tool-loop/run (fn [_ _ _ _ opts]
+                                    (doseq [n [1 2]]
+                                      ((:on-cycle opts) :start n {})
+                                      (let [child (first (:children (json/parse-string
+                                                                      (:result (subagent/list-tool
+                                                                                 {"session_key" "bridge"
+                                                                                  "session_store" (store/registered-store)
+                                                                                  "state_dir" test-dir})) true)))]
+                                        (swap! seen conj (:cycles child))))
+                                    result)]
+        (#'sut/execute-llm-turn! "scout" "go" ctx))
+      (should= [1 2] @seen)
+      (should= [["scout-turn" {:cycles 1}] ["scout-turn" {:cycles 2}]] @writes)
+      (should= :running (:state @record))))
+
+  (it "propagates an interrupt during a child cycle stamp before calling the model"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [model-called (atom false)]
+      (log/capture-logs
+        (with-redefs [turn-queue/update-turn! (fn [_ _] (throw (InterruptedException. "cancelled")))
+                      tool-loop/run (fn [_ _ _ _ opts]
+                                      ((:on-cycle opts) :start 1 {})
+                                      (reset! model-called true)
+                                      {})]
+          (should-throw InterruptedException
+            (#'sut/execute-llm-turn! "scout" "go"
+              (base-execution-ctx (->TestProvider "test" {})
+                                  {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                   :context-window 128000 :origin {:kind :subagent :parent "bridge"}
+                                   :turn-id "scout-turn"}))))
+        (should= false @model-called)
+        (should= 0 (count (filter #(= :turn/live-cycle-stamp-failed (:event %)) @log/captured-logs))))))
+
+  (it "continues to the model when a child cycle stamp fails and logs class-only warning"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [model-called (atom false)
+          response {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                               :usage {:prompt-tokens 1 :output-tokens 1}}
+                    :usage {:requests 1 :prompt-tokens 1 :output-tokens 1} :tool-calls []}]
+      (log/capture-logs
+        (with-redefs [turn-queue/update-turn! (fn [_ _] (throw (ex-info "private-disk-secret" {})))
+                      tool-loop/run (fn [_ _ _ _ opts]
+                                      ((:on-cycle opts) :start 1 {})
+                                      (reset! model-called true)
+                                      response)]
+          (#'sut/execute-llm-turn! "scout" "go"
+            (base-execution-ctx (->TestProvider "test" {})
+                                {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                 :context-window 128000 :origin {:kind :subagent :parent "bridge"}
+                                 :turn-id "scout-turn"})))
+        (let [warnings (filter #(= :turn/live-cycle-stamp-failed (:event %)) @log/captured-logs)]
+          (should= true @model-called)
+          (should= 1 (count warnings))
+          (should= {:event :turn/live-cycle-stamp-failed :level :warn :session "scout"
+                    :ex-class "clojure.lang.ExceptionInfo"}
+                   (select-keys (first warnings) [:event :level :session :ex-class]))
+          (should= false (contains? (first warnings) :root-error))
+          (should= false (boolean (re-find #"private-disk-secret" (pr-str (first warnings)))))))))
+
+  (it "propagates an interrupt during the resumed child lookup before calling the model"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [model-called (atom false)]
+      (log/capture-logs
+        (with-redefs [turn-queue/all-turns (fn [] (throw (InterruptedException. "cancelled")))
+                      tool-loop/run (fn [& _] (reset! model-called true) {})]
+          (should-throw InterruptedException
+            (#'sut/execute-llm-turn! "scout" "go"
+              (base-execution-ctx (->TestProvider "test" {})
+                                  {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                   :context-window 128000 :origin {:kind :resume :source :weather}
+                                   :turn-id "old-child"}))))
+        (should= false @model-called)
+        (should= 0 (count (filter #(= :turn/live-cycle-stamp-failed (:event %)) @log/captured-logs))))))
+
+  (it "continues a resumed child's model call when the advisory lookup fails"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [model-called (atom false)
+          response {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                               :usage {:prompt-tokens 1 :output-tokens 1}}
+                    :usage {:requests 1 :prompt-tokens 1 :output-tokens 1} :tool-calls []}]
+      (log/capture-logs
+        (with-redefs [turn-queue/all-turns (fn [] (throw (ex-info "private-disk-secret" {})))
+                      tool-loop/run (fn [_ _ _ _ opts]
+                                      ((:on-cycle opts) :start 1 {})
+                                      (reset! model-called true)
+                                      response)]
+          (#'sut/execute-llm-turn! "scout" "go"
+            (base-execution-ctx (->TestProvider "test" {})
+                                {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                 :context-window 128000 :origin {:kind :resume :source :weather}
+                                 :turn-id "old-child"})))
+        (let [warnings (filter #(= :turn/live-cycle-stamp-failed (:event %)) @log/captured-logs)]
+          (should= true @model-called)
+          (should= 1 (count warnings))
+          (should= "clojure.lang.ExceptionInfo" (:ex-class (first warnings)))
+          (should= false (boolean (re-find #"private-disk-secret" (pr-str (first warnings)))))))))
+
+  (it "counts resumed cycles on the running replacement, not the finished handle"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [old (atom {:id "old-child" :session "scout" :state :finished :outcome :interrupted
+                     :resumed-by "resume-2" :cycles 3 :origin {:kind :subagent :parent "bridge"}})
+          new (atom {:id "resume-2" :session "scout" :state :running
+                     :observer-turn-id "old-child" :origin {:kind :resume :source :weather}})
+          scans (atom 0)
+          writes (atom [])
+          response {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                               :usage {:prompt-tokens 1 :output-tokens 1}}
+                    :usage {:requests 2 :prompt-tokens 2 :output-tokens 2} :tool-calls []}]
+      (with-redefs [turn-queue/all-turns (fn [] (swap! scans inc) [@old @new])
+                    turn-queue/update-turn! (fn [id attrs]
+                                              (swap! writes conj [id attrs])
+                                              (swap! (if (= id "old-child") old new) merge attrs))
+                    tool-loop/run (fn [_ _ _ _ opts]
+                                    (doseq [n [1 2]] ((:on-cycle opts) :start n {}))
+                                    response)]
+        (#'sut/execute-llm-turn! "scout" "go"
+          (base-execution-ctx (->TestProvider "test" {})
+                              {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                               :context-window 128000 :origin {:kind :resume :source :weather}
+                               :turn-id "old-child"})))
+      (should= [["resume-2" {:cycles 4}] ["resume-2" {:cycles 5}]] @writes)
+      (should= 3 (:cycles @old))
+      (should= :finished (:state @old))
+      (should= 5 (:cycles @new))
+      (should= 1 @scans)))
+
+  (it "keeps a cumulative live count when a fallback starts cycle one again"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [writes (atom [])
+          result {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                             :usage {:prompt-tokens 1 :output-tokens 1}}
+                  :usage {:requests 3 :prompt-tokens 3 :output-tokens 3} :tool-calls []}]
+      (with-redefs [turn-queue/update-turn! (fn [id attrs] (swap! writes conj [id attrs]))
+                    tool-loop/run (fn [_ _ _ _ opts]
+                                    (doseq [n [1 2 1]] ((:on-cycle opts) :start n {}))
+                                    result)]
+        (#'sut/execute-llm-turn! "scout" "go"
+          (base-execution-ctx (->TestProvider "test" {})
+                              {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                               :context-window 128000 :origin {:kind :subagent :parent "bridge"}
+                               :turn-id "scout-turn"})))
+      (should= [1 2 3] (mapv (comp :cycles second) @writes))))
+
+  (it "does not stamp ordinary turns or subagents without a queue id"
+    (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
+    (let [writes (atom [])
+          result {:response {:content "done" :model "test-model" :tool-calls [] :stop-reason :end-turn
+                             :usage {:prompt-tokens 1 :output-tokens 1}}
+                  :usage {:requests 1 :prompt-tokens 1 :output-tokens 1} :tool-calls []}]
+      (with-redefs [turn-queue/update-turn! (fn [id attrs] (swap! writes conj [id attrs]))
+                    tool-loop/run (fn [_ _ _ _ opts]
+                                    ((:on-cycle opts) :start 1 {})
+                                    result)]
+        (doseq [origin [{:kind :memory} {:kind :subagent :parent "bridge"}]]
+          (#'sut/execute-llm-turn! "scout" "go"
+            (base-execution-ctx (->TestProvider "test" {})
+                                {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                                 :context-window 128000 :origin origin}))))
+      (should= [] @writes))))
+
 (describe "tool-loop usage when a turn ends early"
   #_{:clj-kondo/ignore [:unresolved-symbol]}
   (around [example]
@@ -3020,3 +3405,27 @@
       (#'sut/execute-llm-turn! "fb-none" "go"
         (base-execution-ctx (->TestProvider "head" {}) {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel}))
       (should= 1500 (:input-tokens (helper/get-session test-dir "fb-none"))))))
+
+(describe "response failure log safety"
+  (it "logs only safe identifiers and numeric status even for untrusted errors"
+    (let [secret "sensitive-user-text-and-token"
+          result {:error secret :status 403 :code secret :message secret
+                  :body {:error {:type "content_policy_violation" :code "content_filter"
+                                 :message secret}}}]
+      (log/capture-logs
+        (#'sut/log-response-failed! "test-session" "grok" result)
+        (let [entry (first (filter #(= :chat/response-failed (:event %)) @log/captured-logs))]
+          (should= "content_policy_violation" (:error-type entry))
+          (should= "content_filter" (:error-code entry))
+          (should= 403 (:status entry))
+          (should-not (str/includes? (pr-str entry) secret))))))
+  (it "rejects untrusted status and arbitrary identifiers without a body"
+    (let [secret "sensitive-user-text-and-token"]
+      (log/capture-logs
+        (#'sut/log-response-failed! "test-session" "grok"
+                                    {:error secret :status secret :code secret :message secret})
+        (let [entry (first (filter #(= :chat/response-failed (:event %)) @log/captured-logs))]
+          (should-not (str/includes? (pr-str entry) secret))
+          (should-not (contains? entry :status))
+          (should-not (contains? entry :error-type))
+          (should-not (contains? entry :error-code)))))))

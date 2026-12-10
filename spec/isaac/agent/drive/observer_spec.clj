@@ -64,7 +64,7 @@
                      :ok)
         (let [entry (first (filter #(= :turn/observer-failed (:event %)) @log/captured-logs))]
           (should= :warn (:level entry))
-          (should= "lookout exploded" (:error entry))))
+          (should= "java.lang.Exception" (:error entry))))
       (should= [{:session-key "crows-nest"} :ok] @second)))
 
   (it "resolves a submitted lookout via the builtin registry"

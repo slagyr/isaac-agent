@@ -520,14 +520,14 @@
             (persist-transcript! root id new-transcript))))))
 
   (record-turn-marker! [_ session-id marker]
-    (swap! state assoc-in [:turn-markers (str session-id)]
-           (assoc marker :session-id (str session-id))))
+    (swap! state assoc-in [:turn-markers (c/session-id session-id)]
+           (assoc marker :session-id (c/session-id session-id))))
   (clear-turn-marker! [_ session-id]
-    (swap! state update :turn-markers dissoc (str session-id)))
+    (swap! state update :turn-markers dissoc (c/session-id session-id)))
   (get-turn-marker [_ session-id]
-    (get-in @state [:turn-markers (str session-id)]))
+    (get-in @state [:turn-markers (c/session-id session-id)]))
   (get-cancellation-marker [_ session-id]
-    (get-in @state [:turn-markers (str session-id)]))
+    (get-in @state [:turn-markers (c/session-id session-id)]))
   (turn-markers [_]
     (vec (vals (:turn-markers @state))))
   (default-session [_ crew _opts]
@@ -544,7 +544,7 @@
         (swap! state assoc-in [:transcripts id] (vec entries))
         true)))
   (request-cancel! [_ session-id]
-    (let [id (str session-id)]
+    (let [id (c/session-id session-id)]
       (if-let [marker (get-in @state [:turn-markers id])]
         (do
           (swap! state assoc-in [:turn-markers id] (assoc marker :cancelled true :session-id id))

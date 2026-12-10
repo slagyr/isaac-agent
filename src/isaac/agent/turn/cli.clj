@@ -84,9 +84,9 @@
     (do (println "Usage: isaac turns drop <id>") 1)
     (with-queue-root opts
       (fn []
-        (if-let [record (queue/read-held id)]
+        (if-let [record (queue/transition-turn! id #{:queued :held :waiting-session}
+                                                 {:state :finished :outcome :dropped})]
           (do
-            (queue/update-turn! id {:state :finished :outcome :dropped})
             (let [resolved (observer/resolve-submitted (:observers record))]
               (observer/notify! (observer/for-turn (:observers resolved))
                                 :on-turn-died {:session-key (:session record) :request-id id} "dropped"))

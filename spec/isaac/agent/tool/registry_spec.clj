@@ -238,10 +238,16 @@
         (should (re-find #"timed out after 15ms" (:error result)))))
 
     (it "lets a tool's own declared timeout-ms outlast a shorter configured default"
-      (sut/register! {:name "outlasts" :timeout-ms 5000 :handler (fn [_] (Thread/sleep 50) {:result "finished"})})
-      (let [result (sut/execute "outlasts" {} #{"outlasts"} nil {:timeout-ms 20})]
-        (should-not (:isError result))
-        (should= "finished" (:result result))))
+      (sut/register! {:name "outlasts" :timeout-ms 5000 :handler (fn [_] {:result "finished"})})
+      (let [seen (atom nil)
+            original @#'sut/await-tool-call]
+        (with-redefs [sut/await-tool-call (fn [fut timeout-ms session-key]
+                                             (reset! seen timeout-ms)
+                                             (original fut timeout-ms session-key))]
+          (let [result (sut/execute "outlasts" {} #{"outlasts"} nil {:timeout-ms 20})]
+            (should-not (:isError result))
+            (should= "finished" (:result result))
+            (should= 5000 @seen)))))
 
     (it "abandons a blocked tool when a different process cancels its turn marker"
       (store-helper/with-memory-store
@@ -528,6 +534,23 @@
       (sut/execute "boom" {:input "data"})
       (let [err (first (filter #(= :error (:level %)) @log/captured-logs))]
         (should= {:input "data"} (:arguments err))))
+
+    (it "names the exception class in :tool/execute-failed when the thrown exception has no message"
+      (sut/register! {:name "silent" :handler (fn [_] (throw (java.net.ConnectException.)))})
+      (let [result (sut/execute "silent" {})
+            err    (first (filter #(= :tool/execute-failed (:event %)) @log/captured-logs))]
+        (should= "java.net.ConnectException" (:error err))
+        (should= "java.net.ConnectException" (:ex-class err))
+        (should= "class java.net.ConnectException" (:error result))))
+
+    (it "names the root cause class in :tool/execute-failed when the exception wraps another"
+      (sut/register! {:name "unresolved"
+                      :handler (fn [_] (throw (doto (java.net.ConnectException.)
+                                                (.initCause (java.net.UnknownHostException.)))))})
+      (sut/execute "unresolved" {})
+      (let [err (first (filter #(= :tool/execute-failed (:event %)) @log/captured-logs))]
+        (should= "java.net.ConnectException" (:ex-class err))
+        (should= "java.net.UnknownHostException" (:root-ex-class err))))
 
     (it "includes arguments in :tool/error-result log when handler returns isError"
       (sut/register! {:name "failer" :handler (fn [_] {:isError true :error "bad input"})})

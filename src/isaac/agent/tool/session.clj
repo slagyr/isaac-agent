@@ -42,8 +42,9 @@
                 :origin      (:origin session)
                 :created_at  (->z (:created-at session))
                 :updated_at  (->z (:updated-at session))
-                :context     {:used   (or (:total-tokens session) 0)
-                              :window (:context-window model-cfg)}
+                :context     {:used     (or (:last-input-tokens session) 0)
+                              :lifetime (or (:total-tokens session) 0)
+                              :window   (:context-window model-cfg)}
                 :compactions (or (:compaction-count session) 0)})}))
 
 (defn session-info-tool

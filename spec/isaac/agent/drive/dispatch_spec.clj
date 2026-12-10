@@ -164,6 +164,38 @@
     )
   )
 
+(describe "stream-error diagnostics"
+  #_{:clj-kondo/ignore [:unresolved-symbol]}
+  (around [it] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (it)))
+
+  (it "logs bounded error type and code without exposing body, headers, messages, or request"
+    (let [secret "sensitive-user-text-and-token"
+          result {:error :api-error :status 403 :message secret
+                  :body {:error {:type "content_policy_violation" :code "content_filter"
+                                 :message secret :request secret}}
+                  :_headers {:authorization secret}}]
+      (log/capture-logs
+        (sut/dispatch-chat-stream (broken-api result)
+                                  {:model "test" :messages [{:content secret}]} (fn [_]))
+        (let [entry (first (filter #(= :chat/stream-error (:event %)) @log/captured-logs))]
+          (should= :error (:level entry))
+          (should= "content_policy_violation" (:error-type entry))
+          (should= "content_filter" (:error-code entry))
+          (should-not (str/includes? (pr-str entry) secret))
+          (should-not (str/includes? (pr-str entry) "authorization"))))))
+
+  (it "omits untrusted long or token-shaped error fields"
+    (let [secret "Bearer-secret-token-really-long"
+          result {:error :api-error :status 403
+                  :body {:error {:type secret :code (apply str (repeat 100 "x"))}}}]
+      (log/capture-logs
+        (sut/dispatch-chat-stream (broken-api result) {} (fn [_]))
+        (let [entry (first (filter #(= :chat/stream-error (:event %)) @log/captured-logs))]
+          (should-be-nil (:error-type entry))
+          (should-be-nil (:error-code entry))
+          (should-not (str/includes? (pr-str entry) secret))))))
+  )
+
 (describe "dispatch of a cancelled result (stop accounting)"
   #_{:clj-kondo/ignore [:unresolved-symbol]}
   (around [it] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (it)))

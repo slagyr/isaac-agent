@@ -5,6 +5,8 @@
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.turn.cli :as sut]
+    [isaac.agent.turn.submit]
+    [isaac.agent.tool.subagent]
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.turn.queue :as queue]
     [speclj.core :refer :all]))
@@ -60,6 +62,27 @@
         (with-out-str (should= 0 (sut/run-fn {:_raw-args ["drop" "berth-1"] :root "/test/isaac"})))
         (should= [[:died "harbor" "berth-1" "dropped"]] @events)
         (finally (observer/unregister! :witness)))))
+
+  (it "notifies a dropped child exactly once"
+    (queue/enqueue! {:id "child" :session "scout" :state :held
+                     :origin {:kind :subagent :parent "bridge"}
+                     :observers [[:subagent "bridge" "scout" "scout" "parrot"]]})
+    (let [delivered (atom [])]
+      (with-redefs [isaac.agent.turn.submit/submit! (fn [request] (swap! delivered conj request))]
+        (with-out-str (should= 0 (#'sut/run-drop {:root "/test/isaac"} "child")))
+        (observer/on-turn-died ((isaac.agent.tool.subagent/observer-factory)
+                                ["bridge" "scout" "scout" "parrot"])
+                               {:request-id "child"} "dropped")
+        (with-out-str (should= 1 (#'sut/run-drop {:root "/test/isaac"} "child"))))
+      (should= 1 (count @delivered))))
+
+  (it "does not drop a child claimed while drop awaits the store lock"
+    (queue/enqueue! {:id "child" :session "scout" :state :held})
+    (let [claimed (queue/claim! "child")
+          output (with-out-str (should= 1 (#'sut/run-drop {:root "/test/isaac"} "child")))]
+      (should= :running (:state claimed))
+      (should= :running (:state (queue/read-held "child")))
+      (should (str/includes? output "not found"))))
 
   (it "shows sender and beneficiary fields alongside origin without changing their maps"
     (queue/enqueue! {:id "tide-9" :origin {:kind :hail}

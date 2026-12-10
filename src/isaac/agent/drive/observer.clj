@@ -6,6 +6,7 @@
   refuse before dispatch. A throwing observer is isolated — log and continue."
   (:require
     [clojure.string :as str]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]))
 
 (defprotocol TurnObserver
@@ -102,9 +103,7 @@
       :on-turn-died    (on-turn-died obs ctx extra))
     (catch Throwable t
       (log/warn :turn/observer-failed
-                :method method
-                :error (.getMessage t)
-                :ex-class (.getName (class t))))))
+                (merge {:method method} (throwable/log-fields t))))))
 
 (defn for-turn
   "Merge ambient observers with submitted ones for this turn.

@@ -519,6 +519,15 @@
       (should= true (:cancelled (edn/read-string (fs/slurp fs* marker-path))))
       (should= session-id (:session-id (edn/read-string (fs/slurp fs* marker-path))))))
 
+  (it "polls a named session's cancellation marker through the slug index"
+    (let [fs* (fs*)
+          id "quiet-llama"]
+      (sut/mkdirs*! fs* (sut/session-dir test-dir crew-id id))
+      (sut/atomic-spit! fs* (sut/session-edn-path test-dir crew-id id)
+                        (sut/write-edn {:id id :crew crew-id}))
+      (sut/record-turn-marker!* test-dir "Quiet Llama" {:source :cli :cancelled true} fs*)
+      (should= true (:cancelled (sut/get-cancellation-marker* test-dir "Quiet Llama" fs*)))))
+
   (it "returns nil and writes nothing when the session has no marker"
     (make-crew-session!)
     (let [fs* (fs*)]

@@ -23,6 +23,7 @@
     [isaac.agent.llm.followup :as followup]
     [isaac.agent.llm.tool-loop :as tool-loop]
     [isaac.agent.llm.usage :as usage]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.context-mode :as context-mode]
@@ -225,18 +226,16 @@
                     :provider provider})
     (catch Exception e
       (log/warn :chat/error-not-stored
-                :session session-key
-                :provider provider
-                :error (.getMessage e)))))
+                (merge {:session session-key :provider provider}
+                       (throwable/log-fields e))))))
 
 (defn- log-response-failed! [session-key provider result]
   (log/error :chat/response-failed
-             :session session-key
-             :provider provider
-             :error (:error result)
-             :code (:code result)
-             :status (:status result)
-             :message (error-message result)))
+             (merge {:session session-key :provider provider}
+                    (when (and (integer? (:status result))
+                               (<= 100 (:status result) 599))
+                      {:status (:status result)})
+                    (dispatch/-error-summary result))))
 
 (defn- report-error! [ctx session-key provider result opts]
   (log-response-failed! session-key provider result)
@@ -847,12 +846,19 @@
   (when (seq observers)
     (observer/notify! observers method ctx extra)))
 
+(defn- deliver-final! [event session-key send!]
+  (try
+    (send!)
+    (catch Exception e
+      (log/warn event {:session session-key :ex-class (.getName (class e))})))
+  nil)
+
 (defn- finish-turn! [ch session-key result observers origin request-id session-observers cfg]
   (let [result (-> result
                    (cond-> origin (assoc :origin origin))
                    finalize-turn-result)]
     (log-turn-ended! session-key result)
-    (comm/on-turn-end ch session-key result)
+    (deliver-final! :comm/turn-end-failed session-key #(comm/on-turn-end ch session-key result))
     (session-observer/publish! session-key session-observers {:event :turn-ended :config cfg})
     (let [ctx (assoc (observer-ctx session-key request-id (or (:content result) (get-in result [:response :content])))
                      :result result :config cfg)]
@@ -910,9 +916,8 @@
                                 (after-result!)
                                 (catch Exception e
                                   (log/warn :tool/after-result-failed
-                                            :tool (:name tc)
-                                            :session session-key
-                                            :error (.getMessage e))))))
+                                            (merge {:tool (:name tc) :session session-key}
+                                                   (throwable/log-fields e)))))))
                           result)))}))
 
 (defn- prepare-tool-call! [tool-ctx tc]
@@ -1080,11 +1085,39 @@
                             (reset! current-request (assoc req :messages messages))
                             messages))
             pending-aside* (atom nil)
+            resumed-child (when (and (= :resume (:kind origin)) (:turn-id charge))
+                            (try
+                              (let [records     (turn-queue/all-turns)
+                                    original    (some #(when (and (= (:turn-id charge) (:id %))
+                                                                 (= session-key (:session %))
+                                                                 (= :subagent (get-in % [:origin :kind]))) %) records)
+                                    replacement (some #(when (and (= (:turn-id charge) (:observer-turn-id %))
+                                                                 (= session-key (:session %))
+                                                                 (= :resume (get-in % [:origin :kind]))
+                                                                 (not= :finished (:state %))) %) records)]
+                                (when (and original replacement)
+                                  {:id (:id replacement)
+                                   :cycles (max (or (:cycles original) 0) (or (:cycles replacement) 0))}))
+                              (catch InterruptedException t (throw t))
+                              (catch Exception t
+                                (log/warn :turn/live-cycle-stamp-failed
+                                          :session session-key :ex-class (.getName (class t)))
+                                nil)))
+            live-cycles*  (atom (or (:cycles resumed-child) 0))
             on-cycle      (fn [phase n response-or-req]
                             (let [cycle {:n n :model (:model @active*) :origin (:origin charge)}]
                               (reset! cycle* cycle)
                               (if (= :start phase)
                                 (do (reset! pending-aside* nil)
+                                    (when-let [stamp-id (if (= :resume (:kind origin))
+                                                         (:id resumed-child)
+                                                         (when (= :subagent (:kind origin)) (:turn-id charge)))]
+                                      (try
+                                        (turn-queue/update-turn! stamp-id {:cycles (swap! live-cycles* inc)})
+                                        (catch InterruptedException t (throw t))
+                                        (catch Exception t
+                                          (log/warn :turn/live-cycle-stamp-failed
+                                                    :session session-key :ex-class (.getName (class t))))))
                                     (comm/on-cycle-start ch session-key cycle))
                                 (when-not (or (:error response-or-req) (:unavailable? response-or-req))
                                   (stamp-provider-prompt! ctx session-key response-or-req)
@@ -1099,7 +1132,7 @@
                                         (comm/on-cycle-end ch session-key cycle {:outcome :reply :text text :tool-calls []})
                                         (when-let [control (:dispatch-ack-control ctx)]
                                           (when-let [cancel! (:cancel! @control)] (cancel!)))
-                                        (comm/on-reply ch session-key text))))))))
+                                        (deliver-final! :comm/reply-failed session-key #(comm/on-reply ch session-key text)))))))))
             end-aside!    (fn []
                             (when-let [{:keys [cycle text tool-calls]} @pending-aside*]
                               (reset! pending-aside* nil)
@@ -1410,18 +1443,19 @@
 
 (defn- record-exception! [session-key e ctx]
   (let [{:keys [provider]} ctx
-        model (:model (:charge ctx))]
+        model  (:model (:charge ctx))
+        fields (throwable/log-fields e)]
     (append-error! ctx session-key {:content  (.getMessage e)
                                     :error    "exception"
-                                    :ex-class (.getName (class e))
+                                    :ex-class (:ex-class fields)
                                     :model    model
                                     :provider (when provider (api/display-name provider))})
-    (log/error :session/turn-failed :session session-key :error (.getMessage e) :ex-class (.getName (class e)))
+    (log/error :session/turn-failed (merge {:session session-key} fields))
     (attention/maybe-notify-turn-failed!
       (or (get-in ctx [:charge :config]) (loader/snapshot "turn-failed attention"))
       session-key
       {:message (.getMessage e)})
-    {:error :exception :message (.getMessage e) :ex-class (.getName (class e))}))
+    {:error :exception :message (.getMessage e) :ex-class (:ex-class fields)}))
 
 (defn- dispatch-ack! [charge ch session-key]
   (when-let [text (:dispatch-ack charge)]
@@ -1431,14 +1465,28 @@
           user-written (or (:ack-user-written charge) (doto (promise) (deliver true)))
           remaining-ms (max 0 (- (:dispatch-ack-delay-ms charge)
                                  (long (/ (- (System/nanoTime) (:dispatch-start-ns charge)) 1000000))))
+          deliver!     (fn []
+                         (locking lock
+                           (when-not @replied?
+                             ;; An ack is advisory: a failed bulletin must not cost the turn its reply.
+                             (try
+                               (comm/on-bulletin ch session-key {:kind :dispatch/ack :text text})
+                               (log/info :dispatch/ack :session session-key :text text)
+                               (reset! delivered? true)
+                               true
+                               (catch Exception e
+                                 (log/warn :dispatch/ack-failed
+                                           (merge {:session session-key}
+                                                  (dissoc (throwable/log-fields e) :error)))
+                                 nil)))))
+          ;; A delay already spent acks now, on the turn thread: a future would
+          ;; race the reply and could be cancelled before it ever ran.
+          acked-now?   (and (zero? remaining-ms) (deliver!))
           pending      (future
-                         (when (pos? remaining-ms) (Thread/sleep remaining-ms))
-                         (when (locking lock
-                                 (when-not @replied?
-                                   (comm/on-bulletin ch session-key {:kind :dispatch/ack :text text})
-                                   (log/info :dispatch/ack :session session-key :text text)
-                                   (reset! delivered? true)
-                                   true))
+                         ;; A spent delay had its one attempt above; a failed one is not retried.
+                         (when (if (zero? remaining-ms)
+                                 acked-now?
+                                 (do (Thread/sleep remaining-ms) (deliver!)))
                            (when-let [ss (or (:session-store charge) (store/registered-store))]
                              @user-written
                              (store/append-ack! ss session-key
@@ -1447,7 +1495,10 @@
        :before-assistant! (fn []
                             (let [delivered (locking lock (reset! replied? true) @delivered?)]
                               (if delivered @pending (future-cancel pending))))
-       :cancel! (fn [] (locking lock (reset! replied? true)) (future-cancel pending))})))
+       :cancel! (fn []
+                  ;; A delivered ack keeps its transcript write; only an unsent one is cancelled.
+                  (when-not (locking lock (reset! replied? true) @delivered?)
+                    (future-cancel pending)))})))
 
 (defn run-turn!
   "Drives a single turn from a resolved charge. The bridge rejects unresolved

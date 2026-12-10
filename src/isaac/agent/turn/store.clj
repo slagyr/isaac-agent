@@ -12,6 +12,7 @@
   (read-turn [store id])
   (list-turns [store])
   (update-turn! [store id attrs])
+  (transition-turn! [store id from-states attrs])
   (claim! [store id]))
 
 (defn- write-edn [record]
@@ -24,6 +25,9 @@
 
 (defn- lock-for [root]
   (get (swap! locks* update root #(or % (Object.))) root))
+
+(defn with-turn-lock [root f]
+  (locking (lock-for root) (f)))
 
 (deftype FileStore [fs root lock]
   TurnStore
@@ -54,10 +58,14 @@
                         (assoc :finished-at (str (memory/now))))]
           (fs/spit fs (path root id) (write-edn updated))
           updated))))
-  (claim! [this id]
+  (transition-turn! [this id from-states attrs]
     (locking lock
-      (when (contains? #{:queued :held :waiting-session} (:state (read-turn this id)))
-        (update-turn! this id {:state :running :started-at (str (memory/now))})))))
+      (when-let [record (read-turn this id)]
+        (when (if (set? from-states) (contains? from-states (:state record)) (from-states record))
+          (update-turn! this id attrs)))))
+  (claim! [this id]
+    (transition-turn! this id #{:queued :held :waiting-session}
+                      {:state :running :started-at (str (memory/now))})))
 
 (defn file-store [fs root]
   (->FileStore fs root (lock-for root)))
@@ -77,9 +85,13 @@
       (when (read-turn this id)
         (swap! state update id merge attrs)
         (read-turn this id))))
-  (claim! [this id]
+  (transition-turn! [this id from-states attrs]
     (locking state
-      (when (contains? #{:queued :held :waiting-session} (:state (read-turn this id)))
-        (update-turn! this id {:state :running :started-at (str (memory/now))})))))
+      (when-let [record (read-turn this id)]
+        (when (if (set? from-states) (contains? from-states (:state record)) (from-states record))
+          (update-turn! this id attrs)))))
+  (claim! [this id]
+    (transition-turn! this id #{:queued :held :waiting-session}
+                      {:state :running :started-at (str (memory/now))})))
 
 (defn memory-store [] (->MemoryStore (atom {})))

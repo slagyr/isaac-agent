@@ -133,8 +133,14 @@
 (defn all-turns []
   (store/list-turns (store/file-store (filesystem) (runtime-root))))
 
+(defn with-turn-lock [f]
+  (store/with-turn-lock (runtime-root) f))
+
 (defn update-turn! [id attrs]
   (store/update-turn! (store/file-store (filesystem) (runtime-root)) id attrs))
+
+(defn transition-turn! [id from-states attrs]
+  (store/transition-turn! (store/file-store (filesystem) (runtime-root)) id from-states attrs))
 
 (defn claim! [id]
   (store/claim! (store/file-store (filesystem) (runtime-root)) id))

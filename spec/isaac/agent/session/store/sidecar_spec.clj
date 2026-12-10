@@ -11,6 +11,48 @@
 
 (describe "sidecar session store"
 
+  (it "marks a named session in flight under its slug"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [s (sut/create-store test-dir)]
+          (store/open-session! s "Quiet Llama" {:crew "zane"})
+          (try
+            (should (store/mark-in-flight! s "Quiet Llama"))
+            (should= ["quiet-llama"] (store/in-flight-sessions s))
+            (finally (store/clear-in-flight! s "Quiet Llama")))))))
+
+  (it "clears a slugged session's in-flight state by display name"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [s (sut/create-store test-dir)]
+          (store/open-session! s "Quiet Llama" {:crew "zane"})
+          (store/mark-in-flight! s "quiet-llama")
+          (try
+            (store/clear-in-flight! s "Quiet Llama")
+            (should= [] (store/in-flight-sessions s))
+            (finally (store/clear-in-flight! s "quiet-llama")))))))
+
+  (it "recognizes a slugged in-flight session by display name"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [s (sut/create-store test-dir)]
+          (store/open-session! s "Quiet Llama" {:crew "zane"})
+          (try
+            (store/mark-in-flight! s "quiet-llama")
+            (should (store/in-flight? s "Quiet Llama"))
+            (should-not (store/can-dispatch? s "Quiet Llama"))
+            (finally (store/clear-in-flight! s "quiet-llama")))))))
+
+  (it "recognizes a slugged in-flight session across stores by display name"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [s (sut/create-store test-dir)]
+          (store/open-session! s "Quiet Llama" {:crew "zane"})
+          (try
+            (store/mark-in-flight! s "quiet-llama")
+            (should (store/in-flight-anywhere? "Quiet Llama"))
+            (finally (store/clear-in-flight! s "quiet-llama")))))))
+
   (it "uses the installed runtime fs without binding a thread-local fs"
     (let [mem (fs/mem-fs)]
       (nexus/-with-nexus {:fs mem}

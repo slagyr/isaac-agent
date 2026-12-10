@@ -4,6 +4,7 @@
   (:require
     [clojure.string :as str]
     [isaac.foundation.logger :as log]
+    [isaac.agent.throwable :as throwable]
     [isaac.agent.tool.memory :as memory])
   (:import (java.time Instant LocalTime ZoneOffset)
            (java.time.format DateTimeFormatter)))
@@ -125,9 +126,7 @@
     (try
       (hook)
       (catch Throwable t
-        (log/warn :pool/wake-failed
-                  :error (.getMessage t)
-                  :ex-class (.getName (class t)))))))
+        (log/warn :pool/wake-failed (throwable/log-fields t))))))
 
 (defn- release-one! [{:keys [resource-pool token release-id]}]
   (try
@@ -135,9 +134,7 @@
               (not (contains? (first (swap-vals! released-ids* conj release-id)) release-id)))
       (release! resource-pool (or token {:release-id release-id})))
     (catch Throwable t
-      (log/warn :pool/release-failed
-                :error (.getMessage t)
-                :ex-class (.getName (class t))))))
+      (log/warn :pool/release-failed (throwable/log-fields t)))))
 
 (defn- release-acquired! [tokens]
   (doseq [acquired (reverse tokens)]

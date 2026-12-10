@@ -5,6 +5,7 @@
     [isaac.agent.bridge.suspend :as suspend]
     [isaac.agent.config.defaults :as defaults]
     [isaac.foundation.config.loader :as loader]
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.module.loader :as module-loader]
     [isaac.foundation.nexus :as nexus]
@@ -97,7 +98,8 @@
             (when-let [ensure! (some-> sym requiring-resolve var-get)]
               (seq (ensure! ns-str module-index)))
             (catch Throwable e
-              (log/error :tool/provider-failed :provider provider-id :ns ns-str :error (.getMessage e))
+              (log/error :tool/provider-failed (merge {:provider provider-id :ns ns-str}
+                                                     (throwable/log-fields e)))
               nil)))
         (tool-providers module-index)))
 
@@ -371,6 +373,11 @@
       (log/debug :tool/result (assoc (result-metadata capped) :tool name :cwd cwd))
       {:result capped})))
 
+(defn- log-failure [name log-args cwd ^Throwable t]
+  (let [fields (throwable/log-fields t)]
+    (log/error :tool/execute-failed (merge {:tool name :arguments log-args :cwd cwd} fields))
+    {:isError true :error (throwable/error-text t)}))
+
 (defn- run-handler [name arguments caps]
   (if-let [tool (lookup name)]
     (let [cwd         (tool-cwd arguments)
@@ -395,12 +402,9 @@
             :done
             (run-handler-result name caps* cwd log-args value)))
         (catch ExecutionException e
-          (let [cause (or (.getCause e) e)]
-            (log/error :tool/execute-failed :tool name :arguments log-args :cwd cwd :error (.getMessage cause))
-            {:isError true :error (.getMessage cause)}))
+          (log-failure name log-args cwd (or (.getCause e) e)))
         (catch Exception e
-          (log/error :tool/execute-failed :tool name :arguments log-args :cwd cwd :error (.getMessage e))
-          {:isError true :error (.getMessage e)})))
+          (log-failure name log-args cwd e))))
     (unknown-tool-error name)))
 
 (defn execute

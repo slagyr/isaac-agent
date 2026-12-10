@@ -8,7 +8,6 @@ Feature: A turn survives its own bookkeeping
   Background:
     Given default Grover setup
 
-  @wip
   Scenario: a turn on a named session writes its marker under the session's slug
     Given the following sessions exist:
       | name        |
@@ -24,7 +23,6 @@ Feature: A turn survives its own bookkeeping
     When the turn ends on session "Quiet Llama"
     Then no turn marker exists for session "quiet-llama"
 
-  @wip
   Scenario: an interrupted turn on a named session is found and re-driven by its original handle
     Given the following sessions exist:
       | name        |
@@ -34,7 +32,6 @@ Feature: A turn survives its own bookkeeping
     Then the resumed turn is driven with handle "hail-7"
     And no orphaned turn markers remain
 
-  @wip
   Scenario: a lost compaction start notice does not cost the reply
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
@@ -65,7 +62,6 @@ Feature: A turn survives its own bookkeeping
       | level | event                 | session         | kind              | ex-class                        |
       | :warn | :comm/bulletin-failed | stormy-bulletin | :compaction/start | java.lang.IllegalStateException |
 
-  @wip
   Scenario: a 403 that is a policy refusal ends the turn as refused and is not retried
     Given the following model responses are queued:
       | type       | status | code           | message                      | model |
@@ -80,7 +76,6 @@ Feature: A turn survives its own bookkeeping
       | event                        |
       | :chat/provider-auth-rejected |
 
-  @wip
   Scenario: a plain 403 stays an auth failure
     Given the following model responses are queued:
       | type       | status | message                                         | model |
@@ -91,7 +86,6 @@ Feature: A turn survives its own bookkeeping
       | level | event                        | status |
       | :warn | :chat/provider-auth-rejected | 403    |
 
-  @wip
   Scenario: a cancel between a claim and a child write does not deliver twice or revive a cancelled replacement
     Given the following sessions exist:
       | name  | crew |

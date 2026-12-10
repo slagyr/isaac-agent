@@ -1,6 +1,7 @@
 (ns isaac.agent.identifiers
   "Resolve party handles at the durable turn submission boundary."
   (:require
+    [isaac.agent.throwable :as throwable]
     [isaac.foundation.logger :as log]
     [isaac.foundation.module.loader :as module-loader]))
 
@@ -22,7 +23,7 @@
                             (cond-> (dissoc replacement :authenticated)
                               (contains? party :authenticated) (assoc :authenticated (:authenticated party))))
                           (catch Throwable e
-                            (log/warn :identifier/failed :module (name module) :error (.getMessage e))
+                            (log/warn :identifier/failed (merge {:module (name module)} (throwable/log-fields e)))
                             nil)))
                       (:isaac.agent/identifiers manifest)))
               module-index)

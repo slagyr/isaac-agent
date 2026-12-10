@@ -146,7 +146,7 @@
 
 (defn- load-result [opts]
   (or (:load-result opts)
-      (when (contains? opts :config)
+      (when (some? (:config opts))
         {:config (:config opts)})
       (loader/load-config-result {:root (root-of opts)
                                   :fs   (fs/instance)})))
@@ -158,7 +158,7 @@
       false)))
 
 (defn- install-config! [opts]
-  (if (contains? opts :config)
+  (if (some? (:config opts))
     (config/dangerously-install-config! (:config opts) "prompt-cli")
     (loader/load-config! (root-of opts) (fs/instance) "prompt-cli")))
 

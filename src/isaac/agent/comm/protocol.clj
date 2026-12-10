@@ -1,4 +1,7 @@
-(ns isaac.agent.comm.protocol)
+(ns isaac.agent.comm.protocol
+  (:require
+    [isaac.agent.throwable :as throwable]
+    [isaac.foundation.logger :as log]))
 
 (defprotocol Comm
   "Pluggable interface for surfacing Isaac output and turn events to a
@@ -106,3 +109,14 @@
    :on-tool-progress noop
    :on-bulletin      noop
    :on-exhausted     stop-on-exhausted})
+
+(defn advisory-bulletin!
+  "Deliver a best-effort bulletin; never let a comm failure change the turn."
+  [ch session-key bulletin]
+  (try
+    (on-bulletin ch session-key bulletin)
+    (catch Exception e
+      (log/warn :comm/bulletin-failed
+                (merge {:session session-key :kind (:kind bulletin)}
+                       (dissoc (throwable/log-fields e) :error)))
+      nil)))

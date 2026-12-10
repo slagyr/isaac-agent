@@ -28,6 +28,7 @@
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.slash.builtin :as slash-builtin]
     [isaac.agent.slash.registry :as slash-registry]
+    [isaac.agent.throwable :as throwable]
     [isaac.agent.turn.queue :as turn-queue]
     [isaac.agent.resource-pool :as pool]))
 
@@ -220,9 +221,7 @@
     (f)
     (catch Throwable t
       (log/warn :turn/finalization-step-failed
-                :step step-name
-                :error (.getMessage t)
-                :ex-class (.getName (class t))))))
+                (merge {:step step-name} (throwable/log-fields t))))))
 
 (defn- resolve-charge-observers [charge]
   (let [refs (:observers charge)]

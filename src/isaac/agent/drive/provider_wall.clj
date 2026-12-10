@@ -43,9 +43,21 @@
       (= 503 (:status result))
       (wall-message? (response-message result))))
 
+(def refusal-identifiers
+  #{"content_filter" "content_policy_violation" "policy_violation" "safety_refusal" "refusal" "refused"})
+
+(defn- refusal-response? [result]
+  (and (= 403 (:status result))
+       (let [body-error (get-in result [:body :error])]
+         (some refusal-identifiers
+               [(:code result) (:code (:body result))
+                (when (map? body-error) (:code body-error))
+                (when (map? body-error) (:type body-error))]))))
+
 (defn- auth-response? [result]
-  (or (= :auth-failed (:error result))
-      (contains? #{401 403} (:status result))))
+  (and (not (refusal-response? result))
+       (or (= :auth-failed (:error result))
+           (contains? #{401 403} (:status result)))))
 
 (defn- stall-response? [result]
   (contains? #{:stream-stalled :stream-ended-early :overloaded :server-error :connection-lost} (:error result)))
@@ -131,7 +143,8 @@
    Overflow 400s return {:reason :overflow} (not weather, not broken).
    Returns nil when the response is a genuine failure."
   [result cfg provider]
-  (or (classify-auth result cfg provider)
+  (or (when (refusal-response? result) {:reason :refused})
+      (classify-auth result cfg provider)
       (classify-wall result cfg provider)
       (classify-stall result cfg provider)
       (classify-overflow result)))
@@ -146,10 +159,11 @@
       (nil? (:provider result)) (assoc :provider provider))
 
     (:error result)
-    (or (when-let [classified (classify result cfg provider)]
-          (when (:unavailable? classified)
-            classified))
-        result)
+    (if-let [classified (classify result cfg provider)]
+      (if (= :refused (:reason classified))
+        (assoc result :reason :refused)
+        (if (:unavailable? classified) classified result))
+      result)
 
     :else result))
 
