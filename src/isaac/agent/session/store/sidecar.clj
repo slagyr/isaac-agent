@@ -191,6 +191,8 @@
     (c/clear-turn-marker!* root session-id fs))
   (get-turn-marker [_ session-id]
     (c/get-turn-marker* root session-id fs))
+  (get-cancellation-marker [_ session-id]
+    (c/get-cancellation-marker* root session-id fs))
   (turn-markers [_]
     (c/turn-markers* root fs))
   (default-session [_ crew _opts]

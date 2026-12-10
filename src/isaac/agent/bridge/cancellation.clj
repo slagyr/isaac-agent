@@ -1,5 +1,6 @@
 (ns isaac.agent.bridge.cancellation
   (:require
+    [clojure.string :as str]
     [isaac.foundation.logger :as log]
     [isaac.agent.session.store.spi :as store]))
 
@@ -85,8 +86,10 @@
 
 (defn cancelled? [session-key]
   (or (some-> (turn-of session-key) :cancelled? deref boolean)
-      (true? (:cancelled (some-> (store/registered-store)
-                                 (store/get-turn-marker session-key))))))
+      (and (some? session-key)
+           (not (str/blank? (str session-key)))
+           (true? (:cancelled (some-> (store/registered-store)
+                                      (store/get-cancellation-marker session-key)))))))
 
 (defn on-cancel! [session-key f]
   (when (and session-key f)

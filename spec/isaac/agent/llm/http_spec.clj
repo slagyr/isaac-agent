@@ -5,6 +5,11 @@
      [isaac.agent.llm.api.grover :as grover]
      [isaac.foundation.logger :as log]
      [isaac.agent.bridge.cancellation :as bridge]
+     [isaac.agent.session.store.impl-common :as common]
+     [isaac.agent.session.store.sidecar :as sidecar]
+     [isaac.agent.session.store.spi :as store]
+     [isaac.foundation.fs :as fs]
+     [isaac.foundation.nexus :as nexus]
      [isaac.agent.llm.http :as sut]
      [speclj.core :refer :all])
   (:import (java.io ByteArrayInputStream)
@@ -99,6 +104,47 @@
           (finally
             (deliver release true)
             (bridge/end-turn! "http-cancel" turn)))))
+
+    (it "stops a blocked HTTP call promptly after an in-memory cancel"
+      (let [turn    (bridge/begin-turn! "http-fast-cancel")
+            started (promise)
+            release (promise)]
+        (try
+          (with-redefs [http/post (fn [_ _]
+                                    (deliver started true)
+                                    @release
+                                    (mock-response 200 {:result "late"}))]
+            (let [call (future (sut/post-json! "http://test" {} {} {:session-key "http-fast-cancel"}))]
+              (should= true (deref started 1000 nil))
+              (bridge/cancel! "http-fast-cancel")
+              (should= :cancelled (:error (deref call 200 nil)))))
+          (finally
+            (deliver release true)
+            (bridge/end-turn! "http-fast-cancel" turn)))))
+
+    (it "does not scan session directories while an unknown key streams for two seconds"
+      (nexus/-with-nexus {:fs (fs/mem-fs)}
+        (let [ss      (sidecar/create-store "/test/http-unknown")
+              release (promise)
+              started (promise)
+              scans   (atom 0)
+              scan    common/scan-session-dirs]
+          (store/register-store! ss)
+          (with-redefs [common/scan-session-dirs (fn [fs root]
+                                                  (swap! scans inc)
+                                                  (scan fs root))
+                        http/post (fn [_ _]
+                                    (deliver started true)
+                                    @release
+                                    (mock-response 200 {:result "ok"}))]
+            (let [call (future (sut/post-json! "http://test" {} {} {:session-key "unknown-episode"}))]
+              (try
+                (should= true (deref started 1000 nil))
+                (should= nil (deref call 2100 nil))
+                (should (<= @scans 1))
+                (finally
+                  (deliver release true)
+                  (deref call 1000 nil))))))))
 
     (it "returns OpenAI-compatible embedding data under Grover simulation"
       (let [result (sut/post-json! "https://api.openai.com/v1/embeddings"

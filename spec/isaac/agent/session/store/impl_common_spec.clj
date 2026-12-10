@@ -133,6 +133,47 @@
         (should= (sut/session-dir test-dir "cordelia" "lantern-room")
                  (:dir (sut/locate-session test-dir "lantern-room" fs*))))))
 
+  (it "does not repeat a full scan for an unknown id on consecutive lookups"
+    (let [fs*   (fs*)
+          scans (atom 0)
+          scan  sut/scan-session-dirs]
+      (with-redefs [sut/scan-session-dirs (fn [fs root]
+                                           (swap! scans inc)
+                                           (scan fs root))]
+        (dotimes [_ 40]
+          (should-be-nil (sut/locate-session test-dir "unknown-episode" fs*)))
+        (should= 1 @scans))))
+
+  (it "retries a missing session after five seconds without rescanning earlier"
+    (let [fs*   (fs*)
+          clock (atom 10000)
+          scans (atom 0)
+          scan  sut/scan-session-dirs]
+      (with-redefs [sut/-scan-now-ms (fn [] @clock)
+                    sut/scan-session-dirs (fn [fs root]
+                                            (swap! scans inc)
+                                            (scan fs root))]
+        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
+        (reset! clock 14999)
+        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
+        (should= 1 @scans)
+        (reset! clock 15000)
+        (should-be-nil (sut/locate-session test-dir "missing-lantern" fs*))
+        (should= 2 @scans))))
+
+  (it "discovers a session created after a cached miss expires"
+    (let [fs*   (fs*)
+          clock (atom 10000)
+          path  (sut/session-edn-path test-dir "cordelia" "new-lantern")]
+      (with-redefs [sut/-scan-now-ms (fn [] @clock)]
+        (should-be-nil (sut/locate-session test-dir "new-lantern" fs*))
+        (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "new-lantern"))
+        (sut/atomic-spit! fs* path (sut/write-edn {:id "new-lantern" :crew "cordelia"}))
+        (should-be-nil (sut/locate-session test-dir "new-lantern" fs*))
+        (reset! clock 15000)
+        (should= "cordelia" (:crew (sut/locate-session test-dir "new-lantern" fs*)))
+        (should= "cordelia" (get-in (sut/read-index fs* test-dir) ["new-lantern" :crew])))))
+
   (it "repairs a stale index row when the session lives under another crew"
     (let [fs* (fs*)]
       (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "lantern-room"))

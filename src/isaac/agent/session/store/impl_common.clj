@@ -434,30 +434,43 @@
     (write-index! fs root merged)
     merged))
 
+(def ^:private MISS_TTL_MS 5000)
+(defonce ^:private scan-misses* (atom {}))
+
+(defn -scan-now-ms [] (System/currentTimeMillis))
+
+(defn- scan-for-session [fs root id]
+  (let [key [fs root id]
+        now (-scan-now-ms)]
+    (locking scan-misses*
+      (when-not (> (get @scan-misses* key 0) now)
+        (let [found (get (scan-session-dirs fs root) id)]
+          (swap! scan-misses* (fn [misses]
+                                (let [live (into {} (filter (fn [[_ expiry]] (> expiry now)) misses))]
+                                  (if found live (assoc live key (+ now MISS_TTL_MS))))))
+          found)))))
+
 (defn locate-session
   "Resolve a session id via the index, falling back to a directory scan that
-   repairs the index. Returns {:crew :dir :id ...} or nil.
-
-   The index row is a hint verified against disk on every call (its dir must
-   hold a session.edn); only a miss or a stale row pays for the scan, which
-   reads every session.edn under the root. A scan that finds the session
-   somewhere the index did not say rewrites the row, so the miss is paid once."
+   repairs the index. Negative scans are throttled per filesystem/root/id so
+   a missing id cannot repeatedly walk every session directory."
   [root session-id fs]
-  (let [id          (str session-id)
-        indexed     (get (read-index fs root) id)
-        indexed-loc (when indexed
-                      (when-let [crew (:crew indexed)]
-                        (assoc indexed :id id :crew crew :dir (session-dir root crew id))))
-        confirmed?  (and indexed-loc
-                         (exists?* fs (str (:dir indexed-loc) "/session.edn")))
-        found       (if confirmed?
-                      indexed-loc
-                      (or (get (scan-session-dirs fs root) id) indexed-loc))]
-    (when found
-      (when (or (not indexed)
-                (not= (:crew found) (:crew indexed)))
-        (upsert-index-row! fs root id (select-keys found [:crew :updated-at :id])))
-      found)))
+  (when-not (or (nil? session-id) (str/blank? (str session-id)))
+    (let [id          (str session-id)
+          indexed     (get (read-index fs root) id)
+          indexed-loc (when indexed
+                        (when-let [crew (:crew indexed)]
+                          (assoc indexed :id id :crew crew :dir (session-dir root crew id))))
+          confirmed?  (and indexed-loc
+                           (exists?* fs (str (:dir indexed-loc) "/session.edn")))
+          found       (if confirmed?
+                        indexed-loc
+                        (or (scan-for-session fs root id) indexed-loc))]
+      (when found
+        (when (or (not indexed)
+                  (not= (:crew found) (:crew indexed)))
+          (upsert-index-row! fs root id (select-keys found [:crew :updated-at :id])))
+        found))))
 
 (defn assert-unique-session-id!
   "Throw when session-id is already indexed (or on disk) under a different crew."
@@ -531,6 +544,18 @@
       (let [path (turn-marker-path-for root session-id fs)]
         (when (exists?* fs path)
           (edn/read-string (slurp* fs path)))))))
+
+(defn get-cancellation-marker*
+  "Index-only marker lookup for the high-frequency cancellation poll. An
+   unindexed id is not a known session; recovery of missing index entries
+   remains the job of locate-session on the regular store paths."
+  [root session-id fs]
+  (when-let [crew (get-in (read-index fs root) [(str session-id) :crew])]
+    (with-persist-lock session-id
+      (fn []
+        (let [path (turn-marker-path root crew session-id)]
+          (when (exists?* fs path)
+            (edn/read-string (slurp* fs path))))))))
 
 (defn- read-marker [fs path session-id]
   (with-persist-lock session-id

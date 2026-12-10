@@ -42,6 +42,16 @@
           (should (sut/cancelled? "remote-child"))
           (finally (sut/end-turn! "remote-child" turn))))))
 
+  (it "does not scan session directories for absent or unknown cancellation keys"
+    (let [mem (fs/mem-fs)]
+      (nexus/-with-nexus {:fs mem}
+        (let [ss (sidecar/create-store "/test/cancel-lookup")]
+          (store/register-store! ss)
+          (with-redefs [common/scan-session-dirs
+                        (fn [& _] (throw (ex-info "scanned all sessions" {})))]
+            (doseq [key [nil "" "  " "unknown-episode"]]
+              (should-not (sut/cancelled? key))))))))
+
   (it "checks the indexed session directly rather than scanning every session on each poll"
     (let [mem (fs/mem-fs)]
       (nexus/-with-nexus {:fs mem}

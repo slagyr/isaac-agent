@@ -38,6 +38,8 @@
   (record-turn-marker! [this session-id marker])
   (clear-turn-marker! [this session-id])
   (get-turn-marker [this session-id])
+  ;; Polling path: a missing id must not walk every session directory.
+  (get-cancellation-marker [this session-id])
   (turn-markers [this])
   (default-session [this crew opts])
   (repair-transcript! [this session-id])

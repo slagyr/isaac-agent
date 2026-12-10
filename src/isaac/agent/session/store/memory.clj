@@ -526,6 +526,8 @@
     (swap! state update :turn-markers dissoc (str session-id)))
   (get-turn-marker [_ session-id]
     (get-in @state [:turn-markers (str session-id)]))
+  (get-cancellation-marker [_ session-id]
+    (get-in @state [:turn-markers (str session-id)]))
   (turn-markers [_]
     (vec (vals (:turn-markers @state))))
   (default-session [_ crew _opts]
