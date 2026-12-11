@@ -114,3 +114,47 @@ Feature: Who said what — a message keeps its sender, and the crew is told
     And the last LLM request matches:
       | key                  | value        |
       | messages[-1].content | Leave harbor |
+
+  # --- isaac-81g1: a comm that names its own speakers -------------------------
+  # Some comms write the speaker into the text themselves, and one turn's text
+  # may hold several speakers' lines. Such a comm submits the turn with
+  # :names-speakers true. The sender is still stored on the message; the crew
+  # reads the text as the comm wrote it, in that turn and on every replay.
+
+  @wip
+  Scenario: a turn whose text already names its speakers is shown as written
+    Given the following model responses are queued:
+      | type | content      | model |
+      | text | Setting sail | echo  |
+      | text | Holding      | echo  |
+    When a turn is submitted with:
+      | key            | value                              |
+      | id             | tide-9                             |
+      | input          | [thread:TA] Cordelia: Leave harbor |
+      | session        | harbor                             |
+      | from.kind      | handle                             |
+      | from.comm      | logbook                            |
+      | from.id        | cordelia-7                         |
+      | from.name      | Cordelia                           |
+      | names-speakers | true                               |
+    And the turn queue ticks at "2026-03-01T18:00:00"
+    Then session "harbor" has transcript matching:
+      | type    | message.role | message.content                    | message.from.id |
+      | message | user         | [thread:TA] Cordelia: Leave harbor | cordelia-7      |
+    And the last LLM request matches:
+      | key                  | value                              |
+      | messages[-1].content | [thread:TA] Cordelia: Leave harbor |
+    When a turn is submitted with:
+      | key       | value         |
+      | id        | tide-10       |
+      | input     | Hold fast     |
+      | session   | harbor        |
+      | from.kind | handle        |
+      | from.comm | semaphore     |
+      | from.id   | bartholomew-2 |
+      | from.name | Bartholomew   |
+    And the turn queue ticks at "2026-03-01T18:05:00"
+    Then the last LLM request matches:
+      | key                  | value                              |
+      | messages[-3].content | [thread:TA] Cordelia: Leave harbor |
+      | messages[-1].content | Bartholomew: Hold fast             |
