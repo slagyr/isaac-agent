@@ -70,6 +70,7 @@
                          :from        (:from record)
                          :for         (:for record)
                          :config      cfg}
+                  (contains? record :names-speakers) (assoc :names-speakers (:names-speakers record))
                   (:preamble record) (assoc :preamble (:preamble record))
                   (:cycle record) (assoc :cycle (:cycle record))
                   (get-in record [:frequencies :with-crew]) (assoc :crew (get-in record [:frequencies :with-crew]))
@@ -112,6 +113,7 @@
            :input (str/join "\n" (map :input records))
            :origin (:origin last-record)
            :from (:from last-record)
+           :names-speakers (:names-speakers last-record)
            :for (:for last-record)
            :held-ids (mapv :id records))))
 

@@ -147,6 +147,7 @@
                                               (resumed-observers marker old-record))
                                  old-record (assoc :resumes (:id old-record)
                                                    :from (:from old-record)
+                                                   :names-speakers (:names-speakers old-record)
                                                    :for (:for old-record))
                                  (and (nil? old-record) (:delivery-id marker))
                                  (assoc :observer-turn-id (:delivery-id marker)))))]

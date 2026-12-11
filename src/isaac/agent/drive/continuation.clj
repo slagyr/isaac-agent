@@ -120,6 +120,7 @@
                           :origin  (assoc (or (:origin charge) {:kind :queue})
                                           :continuation continuation)
                           :from    (:from charge)
+                          :names-speakers (:names-speakers charge)
                           :for     (:for charge)
                           :comm    ch
                           :crew    (:crew charge)

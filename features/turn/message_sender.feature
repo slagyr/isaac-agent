@@ -121,7 +121,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
   # :names-speakers true. The sender is still stored on the message; the crew
   # reads the text as the comm wrote it, in that turn and on every replay.
 
-  @wip
   Scenario: a turn whose text already names its speakers is shown as written
     Given the following model responses are queued:
       | type | content      | model |

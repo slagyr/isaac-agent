@@ -35,6 +35,12 @@
              (select-keys (sut/read-held "berth-1")
                           [:id :session :resource-pools :input :state])))
 
+  (it "keeps the speaker-naming choice on a held turn"
+    (let [record (sut/enqueue! {:id "named" :input "Cordelia: Leave harbor"
+                                :names-speakers true :from {:kind :handle :id "cordelia-7"}})]
+      (should= true (:names-speakers record))
+      (should= true (:names-speakers (sut/read-held "named")))))
+
   (it "identifies a bare queued turn without inferring it from opaque origin"
     (let [record (sut/enqueue! {:id "tide-9" :origin {:kind :cron}})]
       (should= {:kind :submit} (:from record))

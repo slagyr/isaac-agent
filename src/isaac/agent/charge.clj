@@ -40,6 +40,7 @@
             :guidance          {:type :string :description "Per-turn trusted guidance injected into the current user turn"}
             :origin            {:type :ignore :description "Inbound origin metadata"}
             :from              {:type :ignore :description "Turn starter identity"}
+            :names-speakers    {:type :boolean :description "Input already attributes its speakers"}
             :for               {:type :ignore :description "Outside party this turn serves"}
             :turn-id           {:type :string :description "Durable turn request id"}
             :key               {:type :string :description "Idempotent submission identity"}
@@ -178,6 +179,7 @@
                                  :preamble      preamble
                                  :origin        origin
                                  :from          sender}
+                                (contains? request :names-speakers) (assoc :names-speakers (:names-speakers request))
                                 for-party (assoc :for for-party)
                                 turn-id (assoc :turn-id turn-id)
                                 key (assoc :key key)

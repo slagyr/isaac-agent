@@ -661,3 +661,15 @@
         (#'isaac.agent.bridge.core/persist-parked-user-message!
           {:session-key "harbor" :input "Leave harbor" :from from :session-store ::store}))
       (should= {:role "user" :content "Leave harbor" :from from} (dissoc @written :cwd)))))
+
+(describe "parked self-named sender"
+  (it "keeps speaker-naming choice beside the sender in the parked message"
+    (let [written (atom nil)
+          from {:kind :handle :id "cordelia-7" :name "Cordelia"}]
+      (with-redefs [isaac.agent.session.store.spi/append-message!
+                    (fn [_ _ message] (reset! written message))]
+        (#'isaac.agent.bridge.core/persist-parked-user-message!
+          {:session-key "harbor" :input "Cordelia: Leave harbor" :from from
+           :names-speakers true :session-store ::store}))
+      (should= {:role "user" :content "Cordelia: Leave harbor" :from from :names-speakers true}
+               (dissoc @written :cwd)))))

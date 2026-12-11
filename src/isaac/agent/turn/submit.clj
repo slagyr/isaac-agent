@@ -36,6 +36,7 @@
       (queue/enqueue! (cond-> {:input prompt :key key :origin (or origin {:kind :submit}) :from sender
                               :resource-pools pool-refs :observers observers :state :queued}
                         for-party (assoc :for for-party)
+                        (contains? request :names-speakers) (assoc :names-speakers (:names-speakers request))
                         (some? id) (assoc :id id)
                         (some? preamble) (assoc :preamble preamble)
                         (some? cycle) (assoc :cycle cycle)

@@ -67,6 +67,7 @@
                                        :crew         (:crew charge)
                                        :origin       (:origin charge)
                                        :from         (:from charge)
+                                       :names-speakers (:names-speakers charge)
                                        :for          (:for charge)
                                        :cwd          (:cwd charge)
                                        :observers    (or (:observer-refs charge) (:observers charge))
@@ -247,7 +248,8 @@
     (when-let [session-key (:session-key charge)]
       (when-let [input (:input charge)]
         (when-let [sess (request-policy charge)]
-          (store/append-message! sess session-key {:role "user" :content input :cwd (:cwd charge) :from (:from charge)}))))))
+          (store/append-message! sess session-key (cond-> {:role "user" :content input :cwd (:cwd charge) :from (:from charge)}
+                                                    (contains? charge :names-speakers) (assoc :names-speakers (:names-speakers charge)))))))))
 
 (defn- format-resource-pool-refs [names]
   (mapv name names))
@@ -269,6 +271,7 @@
                             :crew       (:crew charge)
                             :origin     (:origin charge)
                             :from       (:from charge)
+                            :names-speakers (:names-speakers charge)
                             :for        (:for charge)
                             :cwd        (:cwd charge)
                             :observers  (or (:observer-refs charge) (:observers charge))
@@ -409,6 +412,7 @@
                                          :input (:input charge)
                                          :origin (:origin charge)
                                          :from (:from charge)
+                                         :names-speakers (:names-speakers charge)
                                          :for (:for charge)
                                          :state :running}))]
       (try

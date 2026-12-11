@@ -359,7 +359,8 @@
           (if (= "user" (:role message))
             (let [sanitized (-> message
                                 (update :content sanitize-user-content nonce)
-                                (update :content label-outside-sender (:from message)))]
+                                (cond-> (not (:names-speakers message))
+                                  (update :content label-outside-sender (:from message))))]
               (if (= "timer" (some-> (get-in message [:origin :kind]) name))
                 (assoc sanitized :content
                        (str "[Timer " (get-in message [:origin :handle])

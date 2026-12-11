@@ -65,6 +65,14 @@
         (should= handle (:from accepted))
         (should= handle (:for (queue/read-held (:id accepted)))))))
 
+  (it "persists the speaker-naming choice on a submitted turn"
+    (with-redefs [sessions/registered-store (fn [] :sessions)
+                  frequencies/resolve-session-targets (fn [_ _ _] {:session-key "lamp-room"})]
+      (let [accepted (sut/submit! {:root "/isaac-state" :config {} :frequencies {:session "lamp-room"}
+                                   :prompt "Cordelia: Light lamp" :names-speakers true})]
+        (should= true (:names-speakers accepted))
+        (should= true (:names-speakers (queue/read-held (:id accepted)))))))
+
   (it "honors an explicit beneficiary rather than the sender"
     (with-redefs [sessions/registered-store (fn [] :sessions)
                   frequencies/resolve-session-targets (fn [_ _ _] {:session-key "lamp-room"})]

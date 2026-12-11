@@ -1,6 +1,9 @@
 (ns isaac.agent.api-spec
   (:require
     [isaac.agent.api :as sut]
+    [isaac.agent.identifiers-spec :as fixture]
+    [isaac.foundation.config.loader :as loader]
+    [isaac.foundation.module.loader :as module-loader]
     [isaac.agent.bridge.core]
     [isaac.agent.comm.protocol :as comm-impl]
     [isaac.agent.comm.registry :as registry]
@@ -128,3 +131,19 @@
           (sut/dispatch! {:session-key "s" :input "hi"})
           (should= "/tmp/api-spec" (:root @captured))
           (should= :runtime-store (get-in @captured [:sessions :store])))))))
+
+(describe "comm identity lookup"
+  (it "names Cordelia using the installed almanac and leaves unknown handles unchanged"
+    (with-redefs [loader/snapshot (fn [& _] {:module-index fixture/index})
+                  module-loader/activate! (fn [& _] nil)]
+      (should= {:kind :contact :id "cordelia" :authenticated false}
+               (sut/identify {:kind :handle :comm :logbook :id "cordelia-7" :authenticated false}))
+      (let [unknown {:kind :handle :comm :logbook :id "stranger-1"}]
+        (should= unknown (sut/identify unknown)))))
+  (it "returns the handle when the fog identifier throws"
+    (let [handle {:kind :handle :comm :logbook :id "stranger-1"}
+          index {:isaac.roster.fog {:manifest {:isaac.agent/identifiers
+                                               {:fog {:factory 'isaac.agent.identifiers-spec/fail}}}}}]
+      (with-redefs [loader/snapshot (fn [& _] {:module-index index})
+                    module-loader/activate! (fn [& _] nil)]
+        (should= handle (sut/identify handle))))))

@@ -537,6 +537,14 @@
       (should= "Cordelia: Leave harbor"
                (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages) [0 :content]))
       (should= "Leave harbor" (get-in entry [:message :content]))))
+  (it "leaves self-named messages untouched in every prompt format"
+    (let [entry {:type "message" :message {:role "user" :content "[thread:TA] Cordelia: Leave harbor"
+                                          :from {:kind :handle :id "cordelia-7" :name "Cordelia"}
+                                          :names-speakers true}}]
+      (doseq [filter-fn [sut/filter-messages sut/filter-messages-openai sut/filter-messages-anthropic]]
+        (let [content (get-in (sut/build-transcript-messages [entry] nil filter-fn) [0 :content])]
+          (should= "[thread:TA] Cordelia: Leave harbor"
+                   (if (vector? content) (:text (first content)) content))))))
   (it "does not label older messages with no sender"
     (should= "Leave harbor"
              (get-in (sut/build-transcript-messages [{:type "message" :message {:role "user" :content "Leave harbor"}}]

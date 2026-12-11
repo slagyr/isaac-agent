@@ -1,6 +1,8 @@
 (ns isaac.agent.api
   (:require
     [isaac.agent.bridge.core :as bridge-impl]
+    [isaac.agent.identifiers :as identifiers]
+    [isaac.foundation.config.loader :as loader]
     [isaac.agent.comm.protocol :as comm-impl]
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.foundation.reconfigurable :as reconfigurable]
@@ -72,6 +74,12 @@
    (session-store/get-session (session-store/registered-store) identifier))
   ([root identifier]
    (session-store/get-session (session-store/create root) identifier)))
+
+(defn identify
+  "Resolve a comm handle using installed identifiers; return it unchanged when unknown.
+   Authentication is always the caller's claim, never the identifier's."
+  [handle]
+  (identifiers/identify (:module-index (loader/snapshot "comm identify")) handle))
 
 (defn dispatch!
   "Comm-facing entry point for inbound messages. Triage slash commands,

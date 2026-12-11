@@ -977,7 +977,8 @@
     (when (seq absorbed)
       (when before-append! (before-append!))
       (doseq [record absorbed]
-        (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)}
+        (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)
+                                                   :names-speakers (:names-speakers record)}
                                            (= :timer (get-in record [:origin :kind]))
                                            (assoc :origin {:kind :timer :handle (:id record)}))))
       (log/info :turn/absorbed :session session-key :count (count absorbed))
@@ -1009,7 +1010,8 @@
         p             provider]
     (context-mode/wait-for! context-mode session-key)
     (when-not (:input-persisted? charge)
-      (append-message! ctx session-key (cond-> {:role "user" :content (context-mode/wrap-input context-mode input) :cwd (:cwd charge) :from (:from charge)}
+      (append-message! ctx session-key (cond-> {:role "user" :content (context-mode/wrap-input context-mode input) :cwd (:cwd charge)
+                                                 :from (:from charge) :names-speakers (:names-speakers charge)}
                                          (= :timer (:kind origin))
                                          (assoc :origin {:kind :timer :handle (:turn-id charge)}))))
     (let [transcript      (with-transcript-lock session-key #(store/active-transcript (session-store ctx) session-key))

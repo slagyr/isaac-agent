@@ -288,7 +288,7 @@
   (let [fields (reduce (fn [m [key value]]
                          (let [path (mapv keyword (str/split key #"\."))
                                v (if (= :kind (last path)) (keyword value)
-                                     (if (= :authenticated (last path)) (= "true" value) value))]
+                                     (if (#{:authenticated :names-speakers} (last path)) (= "true" value) value))]
                            (assoc-in m path v))) {} (:rows table))]
     (session-steps/with-feature-config! "attributed turn submit"
       (fn []

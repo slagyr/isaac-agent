@@ -589,8 +589,14 @@ including a contact reference when identifiers matched a handle. Its stored
 (`:handle` or `:contact`) are shown to the crew as `<name>: <text>` (falling
 back to the sender's `:id` when no name is available), both on the current
 turn and when earlier messages are replayed. CLI, cron, crew, HTTP, submit,
-and older messages without `:from` are shown without a sender label. The
-label exists only in the prompt, never in the saved transcript text.
+and older messages without `:from` are shown without a sender label. A comm whose text already names its speakers may submit or dispatch a turn with
+`:names-speakers true`. The turn and transcript message retain that flag beside
+`:from`; prompts leave that message text unlabelled, including on replay. The
+comm should name individual speakers via `isaac.agent.api/identify` with a
+handle map (`{:kind :handle :comm … :id … :email … :name …}`). It uses the
+installed identifiers, returns unknown handles unchanged, skips failing
+identifiers with a warning, and preserves the caller's `:authenticated` claim.
+The label exists only in the prompt, never in the saved transcript text.
 
 An observer can be attached per turn (`--observer lookout`, or
 `name:params`) to narrate lifecycle events (turn started/ended, with
