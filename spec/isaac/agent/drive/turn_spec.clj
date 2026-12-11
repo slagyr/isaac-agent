@@ -3429,3 +3429,20 @@
           (should-not (contains? entry :status))
           (should-not (contains? entry :error-type))
           (should-not (contains? entry :error-code)))))))
+
+(describe "absorbed sender"
+  (it "persists the identified sender without adding its name to stored text"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+      (let [ss   (memory-store/create-store)
+            from {:kind :contact :id "c7" :name "Cordelia"}
+            _    (store/open-session! ss "absorbed-harbor" {:crew "cordelia"})]
+        (with-redefs [turn-queue/waiting-groups (fn [_] [[{:id "tide-9" :input "Leave harbor" :from from}]])
+                      turn-queue/claim! (fn [_] {:id "tide-9" :input "Leave harbor" :from from})
+                      turn-queue/update-turn! (fn [& _] nil)
+                      turn-queue/forget-live-comm! (fn [_] nil)]
+          (#'sut/absorb-waiting! {:charge {:session-store ss :root "/test"}}
+                                 "absorbed-harbor" {:messages []}))
+        (should= {:role "user" :content "Leave harbor" :from from}
+                 (-> (:message (last (store/get-transcript ss "absorbed-harbor")))
+                     (select-keys [:role :content :from])
+                     (update :content (fn [blocks] (get-in blocks [0 :text])))))))))

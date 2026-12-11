@@ -342,10 +342,24 @@
           content)
     :else content))
 
+(defn- label-outside-sender [content from]
+  (let [sender (when (contains? #{:handle :contact} (:kind from))
+                 (or (:name from) (:id from)))
+        label  (when sender (str sender ": "))]
+    (cond
+      (nil? label) content
+      (string? content) (str label content)
+      (and (vector? content) (some #(= "text" (:type %)) content))
+      (let [index (first (keep-indexed (fn [i part] (when (= "text" (:type part)) i)) content))]
+        (update-in content [index :text] #(str label %)))
+      :else content)))
+
 (defn sanitize-user-messages [messages nonce]
   (mapv (fn [message]
           (if (= "user" (:role message))
-            (let [sanitized (update message :content sanitize-user-content nonce)]
+            (let [sanitized (-> message
+                                (update :content sanitize-user-content nonce)
+                                (update :content label-outside-sender (:from message)))]
               (if (= "timer" (some-> (get-in message [:origin :kind]) name))
                 (assoc sanitized :content
                        (str "[Timer " (get-in message [:origin :handle])

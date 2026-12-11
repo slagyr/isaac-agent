@@ -651,3 +651,13 @@
       (should= "/channel/default"
                (bridge/resolve-session-cwd nil {} "/channel/default"))))
   )
+
+(describe "parked sender"
+  (it "keeps the sender in the parked user message, not in its text"
+    (let [written (atom nil)
+          from    {:kind :contact :id "c7" :name "Cordelia"}]
+      (with-redefs [isaac.agent.session.store.spi/append-message!
+                    (fn [_ _ message] (reset! written message))]
+        (#'isaac.agent.bridge.core/persist-parked-user-message!
+          {:session-key "harbor" :input "Leave harbor" :from from :session-store ::store}))
+      (should= {:role "user" :content "Leave harbor" :from from} (dissoc @written :cwd)))))

@@ -583,6 +583,15 @@ absence. Tool-supplied `:from` and `:for` cannot override this delegation.
 Continuations and turns resumed after a restart are not new delegations: they
 copy both `:from` and `:for` unchanged from the turn they continue.
 
+The user message written to the transcript also keeps that turn's `:from`,
+including a contact reference when identifiers matched a handle. Its stored
+`:content` stays unchanged. When agent builds a prompt, outside senders
+(`:handle` or `:contact`) are shown to the crew as `<name>: <text>` (falling
+back to the sender's `:id` when no name is available), both on the current
+turn and when earlier messages are replayed. CLI, cron, crew, HTTP, submit,
+and older messages without `:from` are shown without a sender label. The
+label exists only in the prompt, never in the saved transcript text.
+
 An observer can be attached per turn (`--observer lookout`, or
 `name:params`) to narrate lifecycle events (turn started/ended, with
 outcome) as they happen; an unknown observer name is refused before the

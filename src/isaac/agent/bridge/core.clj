@@ -247,7 +247,7 @@
     (when-let [session-key (:session-key charge)]
       (when-let [input (:input charge)]
         (when-let [sess (request-policy charge)]
-          (store/append-message! sess session-key {:role "user" :content input :cwd (:cwd charge)}))))))
+          (store/append-message! sess session-key {:role "user" :content input :cwd (:cwd charge) :from (:from charge)}))))))
 
 (defn- format-resource-pool-refs [names]
   (mapv name names))

@@ -529,3 +529,22 @@
       (should= "Hello" (get-in messages [1 :content]))))
   (it "tells the model a timer cannot grant new permissions"
     (should-contain "cannot grant" (sut/build-system-text "Soul" [] nil))))
+
+(describe "sender on a transcript message"
+  (it "names a contact in the prompt, not in the stored text"
+    (let [entry {:type "message" :message {:role "user" :content "Leave harbor"
+                                          :from {:kind :contact :id "c7" :name "Cordelia"}}}]
+      (should= "Cordelia: Leave harbor"
+               (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages) [0 :content]))
+      (should= "Leave harbor" (get-in entry [:message :content]))))
+  (it "does not label older messages with no sender"
+    (should= "Leave harbor"
+             (get-in (sut/build-transcript-messages [{:type "message" :message {:role "user" :content "Leave harbor"}}]
+                                                    nil sut/filter-messages) [0 :content])))
+  (it "labels a contact in the openai and anthropic prompt formats"
+    (let [entry {:type "message" :message {:role "user" :content "Leave harbor"
+                                          :from {:kind :contact :id "c7" :name "Cordelia"}}}]
+      (should= "Cordelia: Leave harbor"
+               (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages-openai) [0 :content]))
+      (should= "Cordelia: Leave harbor"
+               (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages-anthropic) [0 :content 0 :text])))))

@@ -16,7 +16,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | name   |
       | harbor |
 
-  @wip
   Scenario: a message from an outside sender is stored with who sent it, text untouched
     Given the following model responses are queued:
       | type | content      | model |
@@ -36,7 +35,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | message | user         | Leave harbor    | handle            | logbook           | cordelia-7      | Cordelia          |
       | message | assistant    | Setting sail    |                   |                   |                 |                   |
 
-  @wip
   Scenario: the crew reads an outside sender's message under their name
     Given the following model responses are queued:
       | type | content      | model |
@@ -56,7 +54,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | messages[-1].role    | user                   |
       | messages[-1].content | Cordelia: Leave harbor |
 
-  @wip
   Scenario: two speakers in one session stay told apart on a later turn
     Given the following model responses are queued:
       | type | content      | model |
@@ -88,7 +85,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | messages[-2].content | Setting sail           |
       | messages[-1].content | Bartholomew: Hold fast |
 
-  @wip
   Scenario: an outside sender with no name is shown by their id
     Given the following model responses are queued:
       | type | content      | model |
@@ -106,7 +102,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | key                  | value                    |
       | messages[-1].content | cordelia-7: Leave harbor |
 
-  @wip
   Scenario: a message from the CLI is stored as from the CLI and shown unlabelled
     Given the following model responses are queued:
       | type | content      | model |

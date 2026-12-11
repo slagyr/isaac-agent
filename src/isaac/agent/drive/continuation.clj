@@ -112,7 +112,7 @@
    re-appends it. The origin carries the count and the original source, so
    the next turn knows which continuation it is."
   [charge ctx ch session-key {:keys [continuation budget]}]
-  (append-message! ctx session-key {:role "user" :content continuation-note})
+  (append-message! ctx session-key {:role "user" :content continuation-note :from (:from charge)})
   (binding [turn-queue/*root* (turn-root charge)]
     (turn-queue/enqueue! {:session session-key
                           :input   continuation-note
