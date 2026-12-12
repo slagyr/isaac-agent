@@ -195,34 +195,29 @@ Feature: Turn store — every turn has a durable record and a stable id
       | type    | message.role | message.content |
       | message | assistant    | Setting sail    |
 
-  @wip
   Scenario: with a read-only root and a writable turns directory, both write paths take the OS lock
     Given a turn store root whose directory is read-only and whose turns directory is writable
     When the one-arity and two-arity write paths are asked whether they take the OS lock
     Then both take the OS lock
 
-  @wip
   Scenario: two processes writing one turn record in a read-only-root store lose no write
     Given a queued turn record in a turn store root whose directory is read-only and whose turns directory is writable
     When two processes write that record at once, one through each write path
     Then exactly one write survives
     And the record holds the surviving write whole
 
-  @wip
   Scenario: two processes claiming and cancelling the same queued turn leave exactly one winner
     Given a queued turn record in a real turn store root
     When two processes race to claim and to cancel that turn, 200 times
     Then each trial has exactly one winner
     And no trial ends with the turn both cancelled and running
 
-  @wip
   Scenario: the first write on a root that does not exist yet takes the OS lock
     Given a turn store root whose turns directory does not exist yet
     When the first turn record is written
     Then the write took the OS lock
     And the turns directory holds the record
 
-  @wip
   Scenario: a turns directory that exists and is not writable takes no OS lock and the write fails
     Given a turn store root whose turns directory exists and is not writable
     When a turn record is written

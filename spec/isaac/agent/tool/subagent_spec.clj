@@ -26,6 +26,7 @@
                     queue/all-turns (constantly [])
                     bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     store/get-session (fn [_ _] {:id "bridge" :crew "main" :cwd "/harbor"})
                     store/mint-name (constantly "scout-child")
                     context/create-with-resolved-behavior! (fn [_ options] (reset! opts options))
@@ -78,6 +79,7 @@
                     queue/update-turn! (fn [_ attrs] (swap! record merge attrs))
                     bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     store/get-session (fn [_ _] {:crew "scout" :model "parrot"})]
         ;; The resumed cycle stamps the original queue record before completion.
         (queue/update-turn! "turn-1" {:cycles 3})
@@ -110,6 +112,7 @@
   (it "lists a resumed child under its original handle with the replacement's live state and count"
     (with-redefs [bounds/session-store (constantly :store)
                   bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                   queue/all-turns (constantly [{:id "old-child" :session "scout" :state :finished
                                                 :outcome :interrupted :resumed-by "resume-2" :cycles 3
                                                 :origin {:kind :subagent :parent "bridge"}}
@@ -125,6 +128,7 @@
     (let [started (str (.minusSeconds (java.time.Instant/now) 90))]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (constantly [{:id "old-child" :session "scout" :state :finished
                                                   :outcome :interrupted :resumed-by "resume-2"
                                                   :finished-at started
@@ -142,6 +146,7 @@
   (it "lists a weather-parked child as suspended"
     (with-redefs [bounds/session-store (constantly :store)
                   bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                   queue/all-turns (constantly [{:id "one" :session "scout" :state :suspended
                                                 :origin {:kind :subagent :parent "bridge"}}])
                   store/get-session (fn [_ _] {:crew "scout" :model "parrot"})]
@@ -175,6 +180,7 @@
     (let [started (str (.minusSeconds (java.time.Instant/now) 90))]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (constantly [{:id "one" :session "scout" :state :running
                                                   :started-at started
                                                   :origin {:kind :subagent :parent "bridge"}}])
@@ -188,6 +194,7 @@
   (it "lists only children owned by bridge with the effective model before their turn runs"
     (with-redefs [bounds/session-store (constantly :store)
                   bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                   queue/all-turns (constantly [{:id "one" :session "scout" :state :queued
                                                 :origin {:kind :subagent :parent "bridge"}
                                                 :observers [[:subagent "bridge" "scout" "main" "grover"]]}
@@ -201,6 +208,7 @@
     (let [cancelled (atom [])]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (constantly [{:id "other" :session "other" :state :running
                                                   :origin {:kind :subagent :parent "elsewhere"}}
                                                  {:id "one" :session "scout" :state :running
@@ -219,6 +227,7 @@
           delivered (atom [])]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (fn [] [@old @replacement])
                     queue/transition-turn! (fn [id _ attrs]
                                              (swap! (if (= id "old-child") old replacement) merge attrs))
@@ -241,6 +250,7 @@
           cleared (atom []) delivered (atom [])]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (fn [] [@old @replacement])
                     queue/transition-turn! (fn [id _ attrs]
                                              (swap! (if (= id "old-child") old replacement) merge attrs))
@@ -351,6 +361,7 @@
   (it "uses the newest active resume even when records arrive out of order"
     (with-redefs [bounds/session-store (constantly :store)
                   bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                   queue/all-turns (constantly [{:id "old-child" :session "scout" :state :finished
                                                 :outcome :interrupted :origin {:kind :subagent :parent "bridge"}}
                                                {:id "resume-2" :session "scout" :state :running
@@ -366,6 +377,7 @@
   (it "does not relapse a completed child to an earlier parked resume"
     (with-redefs [bounds/session-store (constantly :store)
                   bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                   queue/all-turns (constantly [{:id "old-child" :session "scout" :state :finished
                                                 :outcome :ok :resumed-by "resume-1" :cycles 5
                                                 :origin {:kind :subagent :parent "bridge"}}
@@ -384,6 +396,7 @@
           delivered (atom [])]
       (with-redefs [bounds/session-store (constantly :store)
                     bounds/root (constantly "/harbor")
+                    fs/instance (constantly (fs/mem-fs))
                     queue/all-turns (constantly [{:id "one" :session "scout" :state :suspended
                                                   :origin {:kind :subagent :parent "bridge"}}])
                     queue/transition-turn! (fn [id _ attrs] (swap! changes conj [id attrs]) true)
