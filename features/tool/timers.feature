@@ -84,3 +84,71 @@ Feature: Timers
       | command | sleep 45 |
     Then the tool result is an error
     And the tool result contains "timer__set"
+
+  @wip
+  Scenario: a claim between the pending snapshot and the cancel write is refused
+    Given a queued timer turn for the session
+    When cancel reads the pending snapshot and a worker claims that turn before the write
+    Then cancel reports "timer already running"
+    And the turn stays running
+
+  @wip
+  Scenario: cancel of a running timer says it is running
+    Given a timer turn the worker has claimed
+    When the session cancels that timer
+    Then cancel reports "timer already running"
+    And the turn stays running
+
+  @wip
+  Scenario: cancel of a timer that fired says it fired
+    Given a timer turn that finished with outcome "ok"
+    When the session cancels that timer
+    Then cancel reports "timer already fired"
+
+  @wip
+  Scenario: cancel of a timer cancelled already says it was cancelled
+    Given a timer turn that finished with outcome "cancelled"
+    When the session cancels that timer
+    Then cancel reports "timer already cancelled"
+
+  @wip
+  Scenario: cancel of a dropped timer says it was dropped
+    Given a timer turn that finished with outcome "dropped"
+    When the session cancels that timer
+    Then cancel reports "timer already dropped"
+
+  @wip
+  Scenario: cancel of a timer that ended in an error says it did not run
+    Given a timer turn that finished with outcome "error"
+    When the session cancels that timer
+    Then cancel reports "timer did not run (error)"
+
+  @wip
+  Scenario: cancel of an interrupted timer says it did not run
+    Given a timer turn that finished with outcome "interrupted"
+    When the session cancels that timer
+    Then cancel reports "timer did not run (interrupted)"
+
+  @wip
+  Scenario: cancel of a failed timer says it did not run
+    Given a timer turn that finished with outcome "failed"
+    When the session cancels that timer
+    Then cancel reports "timer did not run (failed)"
+
+  @wip
+  Scenario: cancel of a finished timer with no outcome names no outcome
+    Given a timer turn that finished with no outcome
+    When the session cancels that timer
+    Then cancel reports "timer already finished"
+
+  @wip
+  Scenario: cancel of an absorbed timer says it was absorbed
+    Given a timer turn that was absorbed into the session's current turn
+    When the session cancels that timer
+    Then cancel reports "timer already absorbed"
+
+  @wip
+  Scenario: an unknown handle keeps the not-found message
+    Given no timer with handle "no-such-timer"
+    When the session cancels "no-such-timer"
+    Then cancel reports "timer handle not found"
