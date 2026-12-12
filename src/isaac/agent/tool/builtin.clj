@@ -144,7 +144,7 @@
                   :handler #'timer/set-tool}
    "timer__list" {:name "timer__list" :description "List pending timers on this session"
                    :parameters {:type "object" :properties {}} :handler #'timer/list-tool}
-   "timer__cancel" {:name "timer__cancel" :description "Cancel a pending timer on this session"
+   "timer__cancel" {:name "timer__cancel" :description "Cancel a pending timer on this session. Refuses a timer that is already running, that already fired, that was already cancelled or dropped, or that did not run, and names that state"
                      :parameters {:type "object" :properties {"handle" {:type "string"}}
                                   :required ["handle"]} :handler #'timer/cancel-tool}
    "subagent__spawn" {:name "subagent__spawn"

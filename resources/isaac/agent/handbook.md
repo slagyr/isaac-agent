@@ -208,7 +208,9 @@ of a new turn with origin `:timer` when it is due. The returned `handle` and
 `due` identify the timer. The turn is persisted in the durable turn queue and
 survives service restarts; it does not block the current turn or conversation.
 `timer__list` shows pending timers for this session and `timer__cancel {handle}`
-cancels one before it fires. The crew's `max-timers` (or
+cancels one before it fires. A timer that is no longer pending is refused, and the
+refusal names the turn's state: already running, already fired, already cancelled,
+already dropped, already absorbed, or did not run. The crew's `max-timers` (or
 `defaults.crew.max-timers`) limits pending timers per session, default 10.
 Grant the tools with `:timer/*` in the crew's tool allow list.
 

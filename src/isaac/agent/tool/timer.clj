@@ -62,6 +62,28 @@
                     {:timers (mapv (fn [turn] {:handle (:id turn) :note (:input turn) :due (:due-at turn)})
                                    (pending session))})}))))
 
+;; A refusal names what the record holds after the lost write, and nothing
+;; the record does not hold. :ok is the only outcome that means the timer
+;; fired. :cancelled and :dropped name their own outcome. :error,
+;; :interrupted and :failed are turns closed without firing (admission
+;; failure, a resume that replaced the turn, a resume that failed), so
+;; "fired" would be false of them. A finished record with no outcome names
+;; no outcome: no empty parentheses.
+(defn- refusal [turn]
+  (case (:state turn)
+    :running "timer already running"
+    :finished (case (:outcome turn)
+                :ok "timer already fired"
+                :cancelled "timer already cancelled"
+                :dropped "timer already dropped"
+                nil "timer already finished"
+                (str "timer did not run (" (name (:outcome turn)) ")"))
+    :absorbed "timer already absorbed"
+    nil "timer already gone"
+    (str "timer already " (name (:state turn)))))
+
+(def pending-states #{:queued :held :waiting-session})
+
 (defn cancel-tool [raw-args]
   (let [args    (bounds/string-key-map raw-args)
         session (get args "session_key")
@@ -69,6 +91,11 @@
     (with-root args
       #(locking (session-lock (bounds/root args) session)
          (if (some (fn [turn] (= handle (:id turn))) (pending session))
-           (do (queue/update-turn! handle {:state :finished :outcome :cancelled})
-               {:result "Timer cancelled."})
-           {:isError true :error "timer handle not found"})))))
+           (if (queue/transition-turn! handle pending-states
+                                       {:state :finished :outcome :cancelled})
+             {:result "Timer cancelled."}
+             {:isError true :error (refusal (queue/read-held handle))})
+           (let [turn (queue/read-held handle)]
+             (if (and (= session (:session turn)) (= :timer (get-in turn [:origin :kind])))
+               {:isError true :error (refusal turn)}
+               {:isError true :error "timer handle not found"})))))))
