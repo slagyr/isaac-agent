@@ -396,6 +396,18 @@ Feature: Sessions Command
       | key       | value |
       | cancelled | true  |
 
+  @wip
+  Scenario: sessions cancel on a marker the reader rejects reports unreadable
+    Given the following sessions exist:
+      | name     | crew      |
+      | poisoned | cordelia  |
+    And session "poisoned" has a turn marker the reader rejects
+    When isaac is run with "sessions cancel poisoned"
+    Then the exit code is 0
+    And the stdout contains "unreadable poisoned"
+    And the stdout does not contain "cancelled poisoned"
+    And no turn marker exists for session "poisoned"
+
   # isaac-3mtu: cancel wrote the crew-less legacy marker path, so a live
   # crew-nested session cancelled silently — exit 0, no output, turn kept running.
   Scenario: sessions cancel stamps a live crew-nested session's marker and reports it
