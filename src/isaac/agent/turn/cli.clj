@@ -9,6 +9,7 @@
     [isaac.foundation.cli.table :as table]
     [isaac.foundation.config.root :as root]
     [isaac.agent.turn.queue :as queue]
+    [isaac.agent.tool.memory :as memory]
     [isaac.agent.drive.observer :as observer]))
 
 (def option-spec
@@ -30,10 +31,26 @@
       (seq session-tags) (str "tags " (str/join " " (map name session-tags)))
       :else "")))
 
-(defn- held->row [record]
+(defn- held-duration [record now]
+  (when (and (#{:queued :held :waiting-session} (:state record)) (:created-at record))
+    (try
+      (let [seconds (max 0 (.getSeconds (java.time.Duration/between
+                                   (java.time.Instant/parse (:created-at record)) now)))
+            minutes (quot seconds 60)
+            hours   (quot minutes 60)
+            days    (quot hours 24)]
+        (cond
+          (pos? days) (str days "d " (mod hours 24) "h")
+          (pos? hours) (str hours "h " (mod minutes 60) "m")
+          (pos? minutes) (str minutes "m " (mod seconds 60) "s")
+          :else (str seconds "s")))
+      (catch Exception _ ""))))
+
+(defn- held->row [now record]
   {:id         (:id record)
    :target     (target-label record)
    :session    (or (:session record) "")
+   :held-for   (or (held-duration record now) "")
    :resource-pools (format-resource-pools (:resource-pools record))
    :input      (or (:input record) "")
    :merged-into (or (:merged-into record) "")
@@ -47,6 +64,7 @@
                            {:key :input :header "INPUT" :align :left}
                            {:key :resource-pools :header "RESOURCE-POOLS" :align :left}
                            {:key :state      :header "STATE"      :align :left}
+                           {:key :held-for   :header "HELD FOR"   :align :left}
                            {:key :outcome :header "OUTCOME" :align :left}
                            {:key :merged-into :header "MERGED-INTO" :align :left}]
                  :rows    rows
@@ -63,7 +81,7 @@
     (fn []
       (let [all     (queue/all-turns)
             records (if (:all opts) all (queue/list-held))
-            rows    (mapv held->row records)]
+            rows    (mapv (partial held->row (memory/now)) records)]
         (when (seq rows)
           (println (format-held rows))
           (doseq [{:keys [id state merged-into]} records]

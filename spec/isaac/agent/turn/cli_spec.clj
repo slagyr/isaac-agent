@@ -32,6 +32,15 @@
       (should (str/includes? output "night-watch"))
       (should (str/includes? output "held"))))
 
+  (it "shows elapsed hold time for each waiting request"
+    (queue/enqueue! {:id "old" :session "harbor" :state :held
+                     :created-at "2026-03-01T14:00:00Z"})
+    (with-redefs [isaac.agent.tool.memory/now (fn [] (java.time.Instant/parse "2026-03-01T14:02:05Z"))]
+      (let [output (with-out-str
+                     (should= 0 (sut/run-fn {:_raw-args ["list"] :root "/test/isaac"})))]
+        (should (str/includes? output "HELD FOR"))
+        (should (str/includes? output "2m 5s")))))
+
   (it "lists held turns in submit order"
     (queue/enqueue! {:id "later" :session "quay" :created-at "2026-03-01T14:00:02Z"})
     (queue/enqueue! {:id "first" :session "jetty" :created-at "2026-03-01T14:00:01Z"})

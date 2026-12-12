@@ -37,6 +37,17 @@
           (should= 1 (count (queue/all-turns)))
           (should= :queued (:state (first (queue/all-turns))))))))
 
+  (it "does not nudge the worker twice for an idempotently accepted request"
+    (let [ticks (atom 0)
+          request {:root "/isaac-state" :config {} :frequencies {:session "lamp-room"}
+                   :prompt "Light lamp" :key "watch/beacon/tide/tend"}]
+      (with-redefs [sessions/registered-store (fn [] :sessions)
+                    frequencies/resolve-session-targets (fn [_ _ _] {:session-key "lamp-room"})
+                    turn-worker/wake! #(swap! ticks inc)]
+        (sut/submit! request)
+        (sut/submit! request))
+      (should= 1 @ticks)))
+
   (it "keeps behavioral overrides on an explicitly addressed session"
     (with-redefs [sessions/registered-store (fn [] :sessions)
                   frequencies/resolve-session-targets (fn [_ _ _] {:session-key "engine-room"})]

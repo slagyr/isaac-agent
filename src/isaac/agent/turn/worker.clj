@@ -275,11 +275,14 @@
         (= :running state) (if (compare-and-set! tick-state* :running :idle) :idle (recur))
         :else              :idle))))
 
+(declare warn-idle-held!)
+
 (defn- start-admitted! [now cfg record admitted claimed!]
   (let [started? (atom false)]
     (try
       (if (queue/claim! (:id record))
         (do (claimed!)
+            (warn-idle-held! record now admitted)
             (run-record-async! now cfg record admitted)
             (reset! started? true))
         nil)
@@ -288,6 +291,15 @@
           (pool/release-all! (:pool-leases admitted))
           (when (:session-reserved? admitted)
             (release-reservation! (:session-store admitted) (:session-key admitted))))))))
+
+(defn- warn-idle-held! [record now admitted]
+  (when (and (#{:held :waiting-session} (:state record))
+             (:session-key admitted)
+             (:created-at record)
+             (try (>= (.toMillis (java.time.Duration/between
+                                  (java.time.Instant/parse (:created-at record)) now)) 30000)
+                  (catch Exception _ false)))
+    (log/warn :turn.queue/idle-held :session (:session-key admitted) :id (:id record))))
 
 (defn- claim-and-start! [record now]
   (let [cfg (wake-config record)

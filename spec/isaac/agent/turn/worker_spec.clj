@@ -6,13 +6,17 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.drive.weather :as weather]
     [isaac.agent.drive.turn :as drive-turn]
+        [isaac.agent.drive.observer :as observer]
+    [isaac.agent.drive.request :as drive-request]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
     [isaac.foundation.scheduler.runtime :as scheduler]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.session.store.sidecar]
+    [isaac.agent.session.spec-helper :as session-helper]
     [isaac.agent.spec-helper :as helper]
     [isaac.agent.turn.queue :as queue]
+    [isaac.agent.turn.submit :as turn-submit]
     [isaac.agent.turn.worker :as sut]
     [isaac.agent.resource-pool :as pool]
     [speclj.core :refer :all])
@@ -42,6 +46,149 @@
                     store/clear-in-flight! (fn [_ _] nil)
                     pool/resolve-submitted (fn [_ _] {:resource-pools []})]
         (example))))
+
+  (it "starts a turn submitted by the ending turn's observer when it replies or hits its cycle limit"
+    (doseq [ended-by [:reply :cycle-limit]]
+      (session-helper/with-memory-store
+        (session-helper/create-session! "/test/isaac" "harbor")
+        (queue/enqueue! {:id (str "first-" (name ended-by)) :session "harbor" :input "First"})
+        (let [second-id (str "second-" (name ended-by))
+              busy (atom false)
+              seen (atom [])]
+          (with-redefs [store/mark-in-flight! (fn [_ _] (compare-and-set! busy false true))
+                        store/clear-in-flight! (fn [_ _] (reset! busy false))
+                        bridge/dispatch! (fn [charge]
+                                           (swap! seen conj (:input charge))
+                                           (when (= "First" (:input charge))
+                                             ;; The observer runs before this turn releases its reservation.
+                                             (queue/enqueue! {:id second-id :session "harbor" :input "Second"})
+                                             (sut/tick!))
+                                           {:ended-by ended-by})]
+            (sut/tick!)
+            (helper/await-condition #(= :finished (:state (queue/read-held second-id))) 3000)
+            (sut/await-idle!))
+          (should= ["First" "Second"] @seen)))))
+
+  (it "a real ending observer's next turn starts after reply and cycle-limit finalization"
+    (let [results (atom {})]
+      (doseq [ended-by [:reply :cycle-limit]]
+        (session-helper/with-memory-store
+          (session-helper/create-session! "/test/isaac" "harbor")
+          (let [sched (-> (scheduler/create {:clock #(Instant/parse "2026-03-01T14:00:00Z")}) scheduler/start!)
+                seen (atom [])
+                follow-on (promise)
+                lookout (reify observer/TurnObserver
+                          (on-turn-started [_ _])
+                          (on-turn-ended [_ ctx _]
+                            (when (= "first" (:request-id ctx))
+                              (deliver follow-on
+                                (turn-submit/submit! {:root "/test/isaac" :config {}
+                                                      :frequencies {:session "harbor"}
+                                                      :prompt "Second"}))))
+                          (on-turn-died [_ _ _]))]
+            (try
+              (nexus/register! [:scheduler] sched)
+              (sut/start! {:tick-ms 60000})
+              (observer/register! :asa1-lookout (fn [_] lookout))
+              (queue/enqueue! {:id "first" :session "harbor" :input "First" :observers [:asa1-lookout]
+                               :origin {:kind :subagent :parent "bridge"}})
+              (with-redefs [charge/build (fn [request] (assoc request :charge/type :charge))
+                            drive-request/build-turn (fn [c] {:charge c})
+                            drive-turn/run-turn-body!
+                            (fn [_ input _] (swap! seen conj input) {:ended-by ended-by})]
+                (sut/tick!)
+                (let [accepted (deref follow-on 2000 nil)]
+                  (should-not-be-nil accepted)
+                  (helper/await-condition #(= :finished (:state (queue/read-held (:id accepted)))) 2000)
+                  (sut/await-idle! 2000)
+                  (swap! results assoc ended-by @seen)
+                  (should= :finished (:state (queue/read-held "first")))))
+              (finally
+                (sut/stop! {:scheduler sched :task-id :turn.queue/tick :sweep-task-id :turn/sweep-weather})
+                (scheduler/stop! sched)
+                (observer/unregister! :asa1-lookout))))))
+      (should= {:reply ["First" "Second"] :cycle-limit ["First" "Second"]} @results)))
+
+  (it "starts an observer-submitted turn without waiting for another turn or scheduler interval"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (let [sched (-> (scheduler/create {:clock #(Instant/parse "2026-03-01T14:00:00Z")}) scheduler/start!)
+            seen (atom [])]
+        (try
+          (nexus/register! [:scheduler] sched)
+          ;; The clock interval is intentionally long: only the submission may wake this turn.
+          (sut/start! {:tick-ms 60000})
+          (with-redefs [bridge/dispatch! (fn [charge] (swap! seen conj (:input charge)) {})]
+            (let [accepted (turn-submit/submit! {:root "/test/isaac" :config {}
+                                                 :frequencies {:session "harbor"}
+                                                 :prompt "From the observer"})]
+              (helper/await-condition #(= :finished (:state (queue/read-held (:id accepted)))) 2000)
+              (sut/await-idle! 2000)
+              (should= ["From the observer"] @seen)))
+          (finally
+            (sut/stop! {:scheduler sched :task-id :turn.queue/tick :sweep-task-id :turn/sweep-weather})
+            (scheduler/stop! sched))))))
+
+  (it "warns and starts an overdue held request when its session has no running turn"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (queue/enqueue! {:id "orphan" :session "harbor" :input "Second" :state :held
+                       :created-at "2026-03-01T17:59:00Z"})
+      (with-redefs [bridge/dispatch! (fn [_] {:content "Done"})]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")})
+        (await-settled! "orphan"))
+      (should= {:level :warn :event :turn.queue/idle-held :session "harbor" :id "orphan"}
+               (select-keys (first (filter #(= :turn.queue/idle-held (:event %))
+                                           @isaac.foundation.logger/captured-logs))
+                            [:level :event :session :id]))))
+
+  (it "does not warn for an overdue request cancelled between admission and claim"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (queue/enqueue! {:id "cancelled" :session "harbor" :input "Second" :state :held
+                       :created-at "2026-03-01T17:59:00Z"})
+      (with-redefs [queue/claim! (fn [id]
+                                  (queue/transition-turn! id #{:held} {:state :finished :outcome :cancelled})
+                                  nil)]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")}))
+      (should= :cancelled (:outcome (queue/read-held "cancelled")))
+      (should= [] (filter #(= :turn.queue/idle-held (:event %))
+                          @isaac.foundation.logger/captured-logs))))
+
+  (it "warns when a waiting-session request finally starts after thirty seconds idle"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (queue/enqueue! {:id "waiting" :session "harbor" :input "Second" :state :waiting-session
+                       :created-at "2026-03-01T17:59:00Z"})
+      (with-redefs [bridge/dispatch! (fn [_] {:content "Done"})]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")})
+        (await-settled! "waiting"))
+      (should= "waiting" (:id (first (filter #(= :turn.queue/idle-held (:event %))
+                                              @isaac.foundation.logger/captured-logs))))))
+
+  (it "warns for each overdue request started after the session goes idle"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (doseq [id ["first-wait" "second-wait"]]
+        (queue/enqueue! {:id id :session "harbor" :input id :state :waiting-session
+                         :created-at "2026-03-01T17:59:00Z"}))
+      (with-redefs [bridge/dispatch! (fn [_] {:content "Done"})]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")})
+        (sut/await-idle!))
+      (should= #{"first-wait" "second-wait"}
+               (set (map :id (filter #(= :turn.queue/idle-held (:event %))
+                                     @isaac.foundation.logger/captured-logs))))))
+
+  (it "does not warn for an old hold while its session is still running"
+    (session-helper/with-memory-store
+      (session-helper/create-session! "/test/isaac" "harbor")
+      (queue/enqueue! {:id "busy" :session "harbor" :input "Second" :state :waiting-session
+                       :created-at "2026-03-01T17:59:00Z"})
+      (with-redefs [store/in-flight? (fn [_ _] true)]
+        (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")}))
+      (should= :waiting-session (:state (queue/read-held "busy")))
+      (should= [] (filter #(= :turn.queue/idle-held (:event %))
+                          @isaac.foundation.logger/captured-logs))))
 
   (it "does not revive a cancelled replacement when admission parks it"
     (queue/enqueue! {:id "replacement" :session "scout" :state :held})
