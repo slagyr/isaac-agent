@@ -63,6 +63,7 @@
   (let [record (binding [turn-queue/*root* (charge-root charge)]
                  (turn-queue/enqueue! {:session      (:session-key charge)
                                        :input        (:input charge)
+                                       :attachments  (:attachments charge)
                                        :resource-pools   (:resource-pools charge)
                                        :crew         (:crew charge)
                                        :origin       (:origin charge)
@@ -249,6 +250,7 @@
       (when-let [input (:input charge)]
         (when-let [sess (request-policy charge)]
           (store/append-message! sess session-key (cond-> {:role "user" :content input :cwd (:cwd charge) :from (:from charge)}
+                                                    (seq (:attachments charge)) (assoc :attachments (:attachments charge))
                                                     (contains? charge :names-speakers) (assoc :names-speakers (:names-speakers charge)))))))))
 
 (defn- format-resource-pool-refs [names]
@@ -410,6 +412,7 @@
           record (binding [turn-queue/*root* root]
                    (turn-queue/enqueue! {:session (:session-key charge)
                                          :input (:input charge)
+                                         :attachments (:attachments charge)
                                          :origin (:origin charge)
                                          :from (:from charge)
                                          :names-speakers (:names-speakers charge)

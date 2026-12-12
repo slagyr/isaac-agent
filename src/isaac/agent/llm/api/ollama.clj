@@ -163,7 +163,18 @@
   (config [_] cfg)
   (display-name [_] provider-name)
   (format-tools [_ tools] (when (seq tools) (mapv api/wrapped-function-tool tools)))
-  (build-prompt [_ opts] (prompt/build opts)))
+  (build-prompt [_ opts]
+    (let [built (prompt/build (assoc opts :attachment-format :ollama))]
+      (update built :messages
+              (fn [messages]
+                (mapv (fn [message]
+                        (let [content (:content message)]
+                          (if (and (= "user" (:role message)) (vector? content)
+                                   (some #(= "ollama_image" (:type %)) content))
+                            (assoc message
+                              :content (str/join "\n" (keep #(when (= "text" (:type %)) (:text %)) content))
+                              :images (mapv :data (filter #(= "ollama_image" (:type %)) content)))
+                            message))) messages))))))
 
 (defn make [name cfg]
   (->OllamaAPI name cfg))

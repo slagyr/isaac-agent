@@ -16,6 +16,7 @@
    :type   :map
    :schema {:session-key       {:type :string :description "Session identifier"}
             :input             {:type :string :description "User input string"}
+            :attachments       {:type :ignore :description "On-disk user file references"}
             :comm              {:type :ignore :description "Communication channel"}
             :config            {:type :ignore :description "Config snapshot for this charge"}
             :crew              {:type :string :description "Resolved crew/agent id"}
@@ -169,6 +170,7 @@
         for-party       (or (:for request) (when (= :handle (:kind sender)) sender))
         base            (cond-> {:session-key   session-key
                                  :input         input
+                                 :attachments   (:attachments request)
                                  :comm          comm
                                  :config        config*
                                  :crew          crew-id

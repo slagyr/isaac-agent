@@ -1395,7 +1395,8 @@
                                                        (fn []
                                                          (try
                                                            (reset! result ((fn []
-                                                                             (let [request (assoc send-opts :session-key key-str :input content)]
+                                                                             (let [request (cond-> (assoc send-opts :session-key key-str :input content)
+                                                                             (g/get :next-attachments) (assoc :attachments (g/get :next-attachments)))]
                                                                                (if max-loops
                                                                                  (with-redefs [tool-loop/default-max-loops max-loops]
                                                                                    (bridge/dispatch! (root-dir) request))
@@ -2503,6 +2504,24 @@
 
 (defwhen #"the turns on session \"([^\"]+)\" finish"
   isaac.agent.session.session-steps/turns-on-session-finish)
+
+(defn attachment-file-exists [name]
+  (let [path (str (root-dir) "/" name)]
+    (fs/spit (mem-fs) path "PDF!")
+    (g/assoc! :attachment-pdf-path path)))
+
+(defn user-sends-with-attachments [names content session]
+  (let [image-path (str (root-dir) "/pixel.png")
+        pdf-path (g/get :attachment-pdf-path)]
+    (g/assoc! :next-attachments [{:path image-path :name "pixel.png" :media-type "image/png" :bytes 68}
+                                  {:path pdf-path :name "manual.pdf" :media-type "application/pdf" :bytes 4}])
+    (try (user-sends-on-session content session)
+         (finally (g/dissoc! :next-attachments)))))
+
+(defgiven "a file {name:string} exists in the session working directory"
+  isaac.agent.session.session-steps/attachment-file-exists)
+(defwhen #"the attachments \"([^\"]+)\" accompany \"(.+)\" on session \"([^\"]+)\""
+  isaac.agent.session.session-steps/user-sends-with-attachments)
 
 (defwhen #"the user sends \"(.+)\" on session \"([^\"]+)\"$" isaac.agent.session.session-steps/user-sends-on-session
   "Drives a full turn via single-turn/run-turn! (in-memory,

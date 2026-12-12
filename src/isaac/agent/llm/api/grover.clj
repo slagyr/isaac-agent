@@ -747,7 +747,14 @@
   (config [_] (cond-> cfg @drive-own-loop?* (assoc :drives-tool-loop? true)))
   (display-name [_] provider-name)
   (format-tools [_ tools] (when (seq tools) (mapv api/wrapped-function-tool tools)))
-  (build-prompt [_ opts] (prompt/build opts)))
+  (build-prompt [_ opts]
+    (let [target (some-> provider-name (str/split #":") second)]
+      (prompt/build (assoc opts :attachment-format
+                           (get {"anthropic" :anthropic "chatgpt" :responses "openai" :openai
+                                 "ollama" :ollama} target :openai)
+                           :filter-fn (if (= target "anthropic") prompt/filter-messages-anthropic
+                                        (if (#{"chatgpt" "openai"} target) prompt/filter-messages-openai
+                                          prompt/filter-messages)))))))
 
 (defn make [name cfg]
   (->GroverAPI name cfg))

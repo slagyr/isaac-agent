@@ -1,6 +1,9 @@
 (ns isaac.agent.llm.prompt.builder
   (:require [cheshire.core :as json]
             [clojure.string :as str]
+            [isaac.foundation.fs :as fs]
+            [isaac.foundation.nexus :as nexus]
+            [isaac.agent.llm.followup :as followup]
             [isaac.agent.llm.api.protocol :as llm-api]
             [isaac.agent.llm.turn-instructions :as turn-instructions]
             [isaac.agent.session.transcript :as message-content]))
@@ -46,6 +49,52 @@
     :else
     nil))
 
+(def MAX_ATTACHMENT_IMAGE_BYTES (* 10 1024 1024))
+(def IMAGE_TYPES #{"image/png" "image/jpeg" "image/gif" "image/webp"})
+
+(defn- attachment-blocks [attachment-format vision attachments]
+  (mapv (fn [{:keys [path name media-type bytes]}]
+          (let [filesystem (when (nexus/get :fs) (fs/instance))
+                present? (and path (if filesystem (fs/file? filesystem path) (.isFile (java.io.File. path))))
+                size (when present? (if filesystem (fs/size filesystem path) (.length (java.io.File. path))))]
+            (cond
+              (not present?)
+              {:type "text" :text (str "[attachment missing: " name "]")}
+
+              (and (not (false? vision)) (IMAGE_TYPES media-type)
+                   (number? bytes) (<= bytes MAX_ATTACHMENT_IMAGE_BYTES)
+                   (<= size MAX_ATTACHMENT_IMAGE_BYTES)
+                   (#{:anthropic :openai :responses :ollama} attachment-format))
+              (let [image {:media-type media-type
+                           :data (.encodeToString (java.util.Base64/getEncoder)
+                                                  (if filesystem (fs/read-bytes filesystem path 0 size)
+                                                    (java.nio.file.Files/readAllBytes (.toPath (java.io.File. path)))))}]
+                (case attachment-format
+                  :anthropic {:type "image" :source {:type "base64" :media_type media-type :data (:data image)}}
+                  :responses {:type "input_image" :image_url (followup/image-url image)}
+                  :ollama {:type "ollama_image" :data (:data image)}
+                  {:type "image_url" :image_url {:url (followup/image-url image)}}))
+
+              :else {:type "text" :text (format "[attached: %s, %s, %s bytes, at %s]"
+                                                name media-type bytes path)})))
+        attachments))
+
+(defn- attach-user-files [message attachment-format vision]
+  (if (and (= "user" (:role message)) (seq (:attachments message)))
+    (let [blocks (attachment-blocks attachment-format vision (:attachments message))
+          content (text-blocks (:content message))
+          texts (vec (concat content (filter #(= "text" (:type %)) blocks)))
+          images (remove #(= "text" (:type %)) blocks)]
+      (assoc message :content (if (seq images)
+                                (into texts images)
+                                (str/join "\n" (map :text texts)))))
+    message))
+
+(defn- format-attachments-in-messages [messages attachment-format vision]
+  (if attachment-format
+    (mapv #(attach-user-files % attachment-format vision) messages)
+    messages))
+
 (defn- tool-call-line [tc]
   (str "[tool call " (:name tc) " " (json/generate-string (or (:arguments tc) {})) "]"))
 
@@ -82,9 +131,11 @@
              (conj-text out :tool-result "user" (tool-result-text msg context-window))
 
              (contains? #{"user" "assistant"} (:role msg))
-             (if-let [text (content->text (:content msg))]
-               (conj out {::kind :text :role (:role msg) :content text})
-               out)
+             (if (and (= "user" (:role msg)) (vector? (:content msg))
+                      (some #(not= "text" (:type %)) (:content msg)))
+               (conj out {::kind :text :role (:role msg) :content (:content msg)})
+               (if-let [text (content->text (:content msg))]
+                 (conj out {::kind :text :role (:role msg) :content text}) out))
 
              :else out))
          [])
@@ -127,8 +178,11 @@
                                           text)}))
 
                      (contains? #{"user" "assistant"} (:role msg))
-                     (when-let [text (content->text (:content msg))]
-                       {:role (:role msg) :content text})
+                     (when (or (content->text (:content msg))
+                               (and (= "user" (:role msg)) (seq (:content msg))))
+                       {:role (:role msg) :content (if (and (= "user" (:role msg)) (vector? (:content msg))
+                                                              (some #(not= "text" (:type %)) (:content msg)))
+                                                       (:content msg) (content->text (:content msg)))})
 
                      :else nil))))
          (remove nil?)
@@ -200,8 +254,10 @@
               out)))
 
         (contains? #{"user" "assistant"} (:role msg))
-        (if-let [content (text-blocks (:content msg))]
-          (conj out {:role (:role msg) :content content})
+        (if-let [content (or (text-blocks (:content msg))
+                             (when (and (= "user" (:role msg)) (seq (:content msg))) []))]
+          (conj out {:role (:role msg) :content (if (= "user" (:role msg))
+                                                  (into content (remove #(= "text" (:type %)) (when (vector? (:content msg)) (:content msg)))) content)})
           out)
 
         :else out))
@@ -400,7 +456,7 @@
 
 (defn- build-messages
   "Compose the messages array: system prompt + history (or compacted summary + post-compaction)."
-  [soul sections session-name crew nonce guidance origin preamble transcript context-window filter-fn include-tool-batching-hint? tools]
+  [soul sections session-name crew nonce guidance origin preamble transcript context-window filter-fn include-tool-batching-hint? tools attachment-format vision]
   (let [system-text (cond-> (build-system-text soul sections session-name crew nonce include-tool-batching-hint? tools)
                       (seq preamble) (str "\n\n" preamble))
         compaction  (find-last-compaction transcript)]
@@ -413,10 +469,13 @@
                                                        preserved
                                                        (messages-after-compaction transcript compaction))
                                                      nonce)
-                             (inject-turn-framing nonce guidance origin))
+                             (inject-turn-framing nonce guidance origin)
+                             (format-attachments-in-messages attachment-format vision))
                          context-window)))
        (into [{:role "system" :content system-text}]
-             (transcript->messages transcript context-window filter-fn nonce guidance origin)))))
+             (transcript->messages transcript context-window
+                                   (fn [messages window] (filter-fn (format-attachments-in-messages messages attachment-format vision) window))
+                                   nonce guidance origin)))))
 
 (defn build-transcript-messages
   "Build user/assistant messages from transcript with compaction handling.
@@ -427,6 +486,8 @@
   ([transcript context-window filter-fn nonce]
    (build-transcript-messages transcript context-window filter-fn nonce nil nil))
   ([transcript context-window filter-fn nonce guidance origin]
+   (build-transcript-messages transcript context-window filter-fn nonce guidance origin nil nil))
+  ([transcript context-window filter-fn nonce guidance origin attachment-format vision]
    (let [f          (or filter-fn filter-messages)
          compaction (find-last-compaction transcript)]
      (if compaction
@@ -437,13 +498,14 @@
                                                 preserved
                                                 (messages-after-compaction transcript compaction))
                                               nonce)
-                      (inject-turn-framing nonce guidance origin))
+                      (inject-turn-framing nonce guidance origin)
+                      (format-attachments-in-messages attachment-format vision))
                   context-window)))
        (let [messages (-> (sanitize-user-messages (->> transcript
                                                       (keep entry->message))
                                                   nonce)
                           (inject-turn-framing nonce guidance origin))]
-         (f messages context-window))))))
+         (f (format-attachments-in-messages messages attachment-format vision) context-window))))))
 
 (def estimate-tokens llm-api/estimate-tokens)
 
@@ -464,9 +526,9 @@
      :tools          - vector of tool definitions (optional)
      :context-window - context window size for tool result truncation (optional)
      :filter-fn      - message filter function (default filter-messages)"
-  [{:keys [boot-files crew guidance model nonce origin rules-text session-name skill-menu-text soul preamble transcript tools context-window filter-fn include-tool-batching-hint? sections]}]
+  [{:keys [boot-files crew guidance model nonce origin rules-text session-name skill-menu-text soul preamble transcript tools context-window filter-fn include-tool-batching-hint? sections attachment-format vision]}]
   (let [include-hint? (if (nil? include-tool-batching-hint?) true include-tool-batching-hint?)
-        messages (build-messages soul (or sections (legacy-sections boot-files rules-text skill-menu-text)) session-name crew nonce guidance origin preamble transcript context-window (or filter-fn filter-messages) include-hint? tools)]
+        messages (build-messages soul (or sections (legacy-sections boot-files rules-text skill-menu-text)) session-name crew nonce guidance origin preamble transcript context-window (or filter-fn filter-messages) include-hint? tools attachment-format vision)]
     (cond-> {:model    model
              :messages messages}
       (seq tools) (assoc :tools (mapv llm-api/wrapped-function-tool tools)))))

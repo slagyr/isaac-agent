@@ -65,6 +65,7 @@
                         (:session record))
         request (cond-> {:session-key session-key
                          :input       (:input record)
+                         :attachments (:attachments record)
                          :now         now
                          :origin      (or (:origin record) {:kind :queue})
                          :from        (:from record)
@@ -111,6 +112,7 @@
         last-record  (last records)]
     (assoc first-record
            :input (str/join "\n" (map :input records))
+           :attachments (vec (mapcat :attachments records))
            :origin (:origin last-record)
            :from (:from last-record)
            :names-speakers (:names-speakers last-record)

@@ -978,6 +978,7 @@
       (when before-append! (before-append!))
       (doseq [record absorbed]
         (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)
+                                                  :attachments (:attachments record)
                                                    :names-speakers (:names-speakers record)}
                                            (= :timer (get-in record [:origin :kind]))
                                            (assoc :origin {:kind :timer :handle (:id record)}))))
@@ -1012,6 +1013,7 @@
     (when-not (:input-persisted? charge)
       (append-message! ctx session-key (cond-> {:role "user" :content (context-mode/wrap-input context-mode input) :cwd (:cwd charge)
                                                  :from (:from charge) :names-speakers (:names-speakers charge)}
+                                         (seq (:attachments charge)) (assoc :attachments (:attachments charge))
                                          (= :timer (:kind origin))
                                          (assoc :origin {:kind :timer :handle (:turn-id charge)}))))
     (let [transcript      (with-transcript-lock session-key #(store/active-transcript (session-store ctx) session-key))

@@ -556,3 +556,58 @@
                (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages-openai) [0 :content]))
       (should= "Cordelia: Leave harbor"
                (get-in (sut/build-transcript-messages [entry] nil sut/filter-messages-anthropic) [0 :content 0 :text])))))
+
+(describe "user attachments in prompt history"
+  (let [image {:path "/tmp/pixel.png" :name "pixel.png" :media-type "image/png" :bytes 3}
+        pdf {:path "/tmp/manual.pdf" :name "manual.pdf" :media-type "application/pdf" :bytes 20}
+        transcript (fn [attachments] [{:type "message" :message {:role "user" :content "Look here" :attachments attachments}}])]
+    (it "renders missing files as a short note"
+      (should= "Look here\n[attachment missing: lost.png]"
+               (get-in (sut/build {:transcript (transcript [(assoc image :path "/nonexistent/lost.png" :name "lost.png")])
+                                   :attachment-format :openai}) [:messages 1 :content])))
+    (it "renders PDFs as readable paths"
+      (let [file (java.io.File/createTempFile "manual" ".pdf")
+            pdf (assoc pdf :path (.getAbsolutePath file))]
+        (try
+          (should= (str "Look here\n[attached: manual.pdf, application/pdf, 20 bytes, at " (:path pdf) "]")
+                   (get-in (sut/build {:transcript (transcript [pdf]) :attachment-format :openai})
+                           [:messages 1 :content]))
+          (finally (.delete file)))))
+    (it "sends a small image in the user message"
+      (let [file (java.io.File/createTempFile "pixel" ".png")
+            image (assoc image :path (.getAbsolutePath file))]
+        (try
+          (spit file "abc")
+          (let [request (sut/build {:transcript (transcript [image]) :attachment-format :openai})]
+            (should= "image_url" (get-in request [:messages 1 :content 1 :type])))
+          (finally (.delete file)))))
+    (it "uses a path for images over 10 MB"
+      (let [file (java.io.File/createTempFile "pixel" ".png")
+            large (assoc image :path (.getAbsolutePath file) :bytes (inc (* 10 1024 1024)))]
+        (try
+          (should= (str "Look here\n[attached: pixel.png, image/png, 10485761 bytes, at " (:path large) "]")
+                   (get-in (sut/build {:transcript (transcript [large]) :attachment-format :openai})
+                           [:messages 1 :content]))
+          (finally (.delete file)))))
+    (it "uses a path for providers without vision"
+      (let [file (java.io.File/createTempFile "pixel" ".png")
+            image (assoc image :path (.getAbsolutePath file))]
+        (try
+          (should= (str "Look here\n[attached: pixel.png, image/png, 3 bytes, at " (:path image) "]")
+                   (get-in (sut/build {:transcript (transcript [image]) :attachment-format :openai :vision false})
+                           [:messages 1 :content]))
+          (finally (.delete file))))))
+)
+
+(describe "provider image formats for user attachments"
+  (it "keeps image alone for Anthropic without a text block"
+    (let [file (java.io.File/createTempFile "pixel" ".png")]
+      (try
+        (spit file "abc")
+        (should= "image" (get-in (sut/build-transcript-messages
+                                  [{:type "message" :message {:role "user" :content ""
+                                     :attachments [{:path (.getAbsolutePath file) :name "pixel.png"
+                                                    :bytes 3 :media-type "image/png"}]}}]
+                                  nil sut/filter-messages-anthropic nil nil nil :anthropic nil)
+                                [0 :content 0 :type]))
+        (finally (.delete file))))))

@@ -218,7 +218,7 @@
   (config [_] cfg)
   (display-name [_] provider-name)
   (format-tools [_ tools] (when (seq tools) (mapv api/wrapped-function-tool tools)))
-  (build-prompt [_ opts] (prompt/build (assoc opts :filter-fn prompt/filter-messages-openai))))
+  (build-prompt [_ opts] (prompt/build (assoc opts :filter-fn prompt/filter-messages-openai :attachment-format :openai))))
 
 (defn make [name config]
   (->ChatCompletionsAPI name config))

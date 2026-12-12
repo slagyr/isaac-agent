@@ -26,6 +26,7 @@
                                         :skill-menu-text skill-menu-text
                                         :soul            soul
                                         :transcript      transcript
+                                        :vision          (get (api/config p) :vision)
                                         :tools           tools})
         stateful   (get (api/config p) :stateful)]
     (cond-> {:model (:model prompt-out) :messages (:messages prompt-out)}

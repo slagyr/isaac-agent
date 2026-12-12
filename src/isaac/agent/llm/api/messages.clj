@@ -27,8 +27,8 @@
     :text          system-text
     :cache_control {:type "ephemeral"}}])
 
-(defn- extract-messages [transcript nonce guidance origin]
-  (->> (builder/build-transcript-messages transcript nil builder/filter-messages-anthropic nonce guidance origin)
+(defn- extract-messages [transcript nonce guidance origin vision]
+  (->> (builder/build-transcript-messages transcript nil builder/filter-messages-anthropic nonce guidance origin :anthropic vision)
        (mapv #(select-keys % [:role :content]))))
 
 (defn- penultimate-user-index [messages]
@@ -71,10 +71,10 @@
 
 (defn build
   "Build an Anthropic Messages API request body."
-  [{:keys [boot-files crew guidance model nonce origin rules-text session-name skill-menu-text soul transcript tools max-tokens sections]
+  [{:keys [boot-files crew guidance model nonce origin rules-text session-name skill-menu-text soul transcript tools max-tokens sections vision]
      :or   {max-tokens 16000}}]
   (let [system-text (builder/build-system-text soul (or sections [{:text boot-files} {:text rules-text} {:text skill-menu-text}]) session-name crew nonce true tools)
-        messages    (-> (extract-messages transcript nonce guidance origin)
+        messages    (-> (extract-messages transcript nonce guidance origin vision)
                       vec
                       apply-cache-breakpoints)]
     (cond-> {:model      model

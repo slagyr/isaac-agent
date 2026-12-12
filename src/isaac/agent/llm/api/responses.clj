@@ -310,7 +310,7 @@
   (build-prompt [this opts]
     (let [raw-tools (:tools opts)
           base      (prompt/build (-> opts
-                                      (assoc :filter-fn prompt/filter-messages-openai)
+                                      (assoc :filter-fn prompt/filter-messages-openai :attachment-format :responses)
                                       (dissoc :tools)))]
       (cond-> base
         (seq raw-tools) (assoc :tools (api/format-tools this raw-tools))))))
