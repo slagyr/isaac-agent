@@ -1383,7 +1383,7 @@
                                                                      :model    model
                                                                      :now      (turn-now)
                                                                      :model-override (:model-override charge)
-                                                                     :observers (:observers charge)
+                                                                     :observers (or (:observer-refs charge) (:observers charge))
                                                                      :turn-id (:turn-id charge)})
                                       ;; Kept above; carried so :turn/ended reports what the park cost.
                                       (map? (:usage answered)) (assoc :usage (:usage answered)))

@@ -33,6 +33,7 @@
     [isaac.agent.session.transcript :as transcript]
     [isaac.agent.tool.output-cap :as output-cap])
   (:import
+    (java.nio.file Files FileAlreadyExistsException NoSuchFileException)
     (java.util UUID)))
 
 ;; region ----- Helpers -----
@@ -77,6 +78,28 @@
     (fast-read-string s)
     (binding [*read-eval* false]
       (edn/read-string s))))
+
+(defn read-object-tag
+  "The writer is `pr-str`. It prints a reify (a turn observer) as
+  `#object[some.class ...]` because reify has no print-method, and neither
+  reader knows the `object` tag: clojure.edn has no :default, and fast-edn's
+  1-arity read-string uses only default-data-readers. That is the tag the live
+  sweep dies on (\"No reader function for tag object\", one live turn.edn).
+  The class name is not a value we can reconstruct, and a marker must not
+  resume with a value it does not have, so the tag is rejected by name."
+  [_value]
+  (throw (ex-info "no reader function for tag object"
+                  {:reason :session/turn-marker-unreadable
+                   :tag    "object"})))
+
+(defn- marker-read-opts []
+  {:readers {'object read-object-tag}})
+
+(defn read-turn-marker [s]
+  (if fast-read-string
+    (fast-read-string (marker-read-opts) s)
+    (binding [*read-eval* false]
+      (edn/read-string (marker-read-opts) s))))
 
 (defn keywordize-map [m]
   (into {} (map (fn [[k v]] [(if (keyword? k) k (keyword k)) v]) m)))
@@ -185,6 +208,144 @@
 (defn children* [fs path] (fs/children fs path))
 (defn mkdirs*! [fs path] (fs/mkdirs fs path))
 (defn delete*! [fs path] (fs/delete fs path))
+
+;; A marker the reader rejects is renamed aside, never deleted. The bytes stay
+;; on disk as <path>.unreadable-<epoch-ms> (then -<n> while that name is taken)
+;; so they can be inspected, and the sweep only reads files named turn.edn, so
+;; the record is logged once and then never seen again.
+;;
+;; No placeholder is reserved and nothing is deleted but the source, and only
+;; after the destination already names the source's bytes. On the real
+;; filesystem that is a hard link: Files/createLink fails atomically with
+;; FileAlreadyExistsException when the destination exists, and otherwise the
+;; destination names the source's inode before the source is unlinked. Files/move
+;; is not used: without REPLACE_EXISTING it is check-then-rename, and with
+;; ATOMIC_MOVE on POSIX it is rename(2), which replaces. A name that is taken is
+;; retried with a fresh unique name. A hard link that is impossible (cross-device,
+;; or a filesystem that does not support it) leaves the record where it is and
+;; remembers the path, so it is logged once and not retried. There is no fallback
+;; that copies, and no fallback that deletes.
+(def ^:private unwritable-quarantines (atom #{}))
+
+(defn- real-disk?
+  "True when fs is the real filesystem, so a move can use java.nio. MemFs and
+   any other Fs stay on fs/move: java.nio does not see their files, and a spec
+   that plants a marker there would otherwise report a quarantine that never
+   happened."
+  [fs]
+  (nil? (fs/cache-token fs)))
+
+(defn- link-refused?
+  "A link that cannot be made on this filesystem at all, as opposed to a name
+   that is merely taken. Cross-device and unsupported filesystems have no
+   no-clobber atomic move, so the record stays where it is."
+  [e]
+  (or (instance? java.lang.UnsupportedOperationException e)
+      (let [m (or (.getMessage e) "")]
+        (or (.contains m "cross-device")
+            (.contains m "Cross-device")
+            (.contains (.toLowerCase m) "not supported")))))
+
+(defn- file-move!
+  "Move source onto destination without replacing and without deleting anything
+   but the source, and only after the destination already holds the source's
+   bytes. On the real filesystem that is a hard link followed by an unlink of
+   the source: createLink fails atomically when destination exists, so a taken
+   name is refused and left byte for byte. On any other Fs the move goes
+   through fs/move, which is the only place those bytes live, and a destination
+   that already exists is refused first. true when the file landed at
+   destination. false otherwise, and both files that still exist are left byte
+   for byte as they were."
+  [fs source destination]
+  (if (real-disk? fs)
+    (try
+      (Files/createLink (java.nio.file.Paths/get destination (make-array String 0))
+                        (java.nio.file.Paths/get source (make-array String 0)))
+      (Files/delete (java.nio.file.Paths/get source (make-array String 0)))
+      true
+      (catch FileAlreadyExistsException _ false)
+      (catch NoSuchFileException _ false)
+      (catch java.io.IOException e
+        (if (link-refused? e)
+          (throw (ex-info "quarantine link impossible" {:reason :link-impossible} e))
+          (throw e))))
+    (if (exists?* fs destination)
+      false
+      (try
+        (fs/move fs source destination)
+        (and (not (exists?* fs source)) (exists?* fs destination))
+        (catch Exception _ false)))))
+
+(defn quarantine-name
+  "A name beside path that no file occupies: <path>.unreadable-<epoch>, then
+   <path>.unreadable-<epoch>-<n>. now-ms is the clock reading, so two calls in
+   one millisecond still get two names. The name is only a string. Nothing is
+   created here: the move claims the name atomically, and a move that never
+   lands leaves no file behind."
+  [fs path now-ms]
+  (let [base (str path ".unreadable-" now-ms)]
+    (loop [n 0]
+      (let [candidate (if (zero? n) base (str base "-" n))]
+        (if (exists?* fs candidate)
+          (recur (inc n))
+          candidate)))))
+
+(defn quarantine-marker!
+  "Rename path aside. Returns the new path, or nil when the file could not be
+   moved. A vanished source, a taken name, and a directory this process cannot
+   write all leave every surviving file untouched, and no new file is created
+   unless the move landed. A directory that cannot be written, and a path whose
+   link is impossible, are remembered, so a later call for the same path returns
+   nil without trying again."
+  [fs path]
+  (cond
+    (contains? @unwritable-quarantines path) nil
+    (not (exists?* fs path)) nil
+    :else
+    (try
+      ;; A taken name is refused and left untouched, so try the next free name
+      ;; rather than reporting the quarantine failed and leaving the poisoned
+      ;; record where the next sweep will see it.
+      (loop [tries 8]
+        (let [dest (quarantine-name fs path (System/currentTimeMillis))
+              landed (when (file-move! fs path dest) dest)]
+          (or landed
+              (when (and (pos? tries) (exists?* fs path))
+                (recur (dec tries))))))
+      ;; Caught by name: babashka's analyzer cannot resolve
+      ;; java.nio.file.AccessDeniedException, which is the class a directory
+      ;; this process cannot write throws. Matching the name keeps the catch
+      ;; on both hosts. A link that cannot be made at all is the same shape:
+      ;; the record stays, and the path is remembered so it is logged once.
+      (catch Exception e
+        (let [cause (or (.getCause e) e)]
+          (if (or (= "java.nio.file.AccessDeniedException" (.getName (class cause)))
+                  (= "java.nio.file.AccessDeniedException" (.getName (class e)))
+                  (= :link-impossible (:reason (ex-data e)))
+                  (and (real-disk? fs)
+                       (not (.canWrite (.getParentFile (java.io.File. path))))))
+            (do (swap! unwritable-quarantines conj path) nil)
+            (throw e)))))))
+
+(defn reset-unwritable-quarantines!
+  "Test seam. The set is process-lifetime state; a spec that plants an
+   unwritable directory must start from empty or it sees the last run."
+  []
+  (reset! unwritable-quarantines #{}))
+
+(defn release-running-claim!
+  "Drop the cross-process running-turn claim for a session whose marker was
+   just quarantined. The claim lives at <root>/sessions/.running/<id>.edn and
+   is what running-turn? reads; leaving it after the marker is gone keeps the
+   session in flight with nothing left to resume it. A claim is not a turn
+   marker, so deleting it loses no record. root is the store root, not a path
+   derived from the marker: a flat sessions/<id>/turn.edn and a nested
+   sessions/<crew>/<id>/turn.edn do not share a parent count, and walking
+   '..' off a flat marker lands outside the store."
+  [fs root id]
+  (let [claim (str root "/sessions/.running/" id ".edn")]
+    (when (exists?* fs claim)
+      (delete*! fs claim))))
 
 (defonce ^:private persist-locks* (atom {}))
 
@@ -533,10 +694,23 @@
         ;; the 2-arity path is only the legacy fallback.
         (let [path (turn-marker-path-for root id fs)]
           (when (exists?* fs path)
-            (let [marker (edn/read-string (slurp* fs path))]
-              (atomic-spit! fs path (write-edn (assoc marker :cancelled true
-                                                      :session-id id)))
-              true)))))))
+            (let [marker (try (read-turn-marker (slurp* fs path))
+                             (catch Exception _ ::unreadable))]
+              (if (= ::unreadable marker)
+                ;; Stamping :cancelled would mean writing a marker the record
+                ;; does not have. End the turn instead: quarantine the bytes
+                ;; (nothing is deleted), drop the running-turn claim so the
+                ;; session is not left in flight, and report the turn ended
+                ;; as unreadable rather than cancelled.
+                (do (when (quarantine-marker! fs path)
+                      (release-running-claim! fs root id))
+                    (log/error :session/turn-marker-unreadable
+                               :session-id (str id)
+                               :ended :unreadable)
+                    {:ended :unreadable})
+                (do (atomic-spit! fs path (write-edn (assoc marker :cancelled true
+                                                            :session-id id)))
+                    true)))))))))
 
 (defn clear-turn-marker!* [root session-key fs]
   (let [id (session-id session-key)]
@@ -553,7 +727,8 @@
       (fn []
         (let [path (turn-marker-path-for root id fs)]
           (when (exists?* fs path)
-            (edn/read-string (slurp* fs path))))))))
+            (try (read-turn-marker (slurp* fs path))
+                 (catch Exception _ nil))))))))
 
 (defn get-cancellation-marker*
   "Index-only marker lookup for the high-frequency cancellation poll. An
@@ -566,21 +741,40 @@
         (fn []
           (let [path (turn-marker-path root crew id)]
             (when (exists?* fs path)
-              (edn/read-string (slurp* fs path)))))))))
+              (try (read-turn-marker (slurp* fs path))
+                   (catch Exception _ nil)))))))))
 
-(defn- read-marker [fs path session-id]
+(defn- read-marker [root fs path session-id]
+  ;; One record must not abort the sweep that reads every record. A marker the
+  ;; reader cannot parse (unknown tag, truncated) is quarantined and logged
+  ;; once with its session id; the rest of the sweep continues, and the next
+  ;; sweep does not see the file.
   (with-persist-lock session-id
     (fn []
-      (when (exists?* fs path)
-        (some-> (edn/read-string (slurp* fs path))
-                (assoc :session-id (str session-id)))))))
+      (when (and (exists?* fs path)
+                 (not (contains? @unwritable-quarantines path)))
+        (try
+          (some-> (read-turn-marker (slurp* fs path))
+                  (assoc :session-id (str session-id)))
+          (catch Exception e
+            (let [moved (quarantine-marker! fs path)]
+              ;; Even if linking fails or the source vanishes, do not log and
+              ;; retry the same poisoned path on every sweep.
+              (when-not moved
+                (swap! unwritable-quarantines conj path))
+              (log/error :session/turn-marker-unreadable
+                         :session-id (str session-id)
+                         :ex-class (.getName (class e)))
+              (when moved
+                (release-running-claim! fs root session-id)))
+            nil))))))
 
 (defn turn-markers* [root fs]
   (let [indexed      (read-index fs root)
         nested       (->> indexed
                           (keep (fn [[id loc]]
                                   (let [dir (or (:dir loc) (session-dir root (:crew loc) id))]
-                                    (read-marker fs (str dir "/turn.edn") id))))
+                                    (read-marker root fs (str dir "/turn.edn") id))))
                           vec)
         nested-ids   (set (map :session-id nested))
         dir          (sessions-dir root)
@@ -589,7 +783,7 @@
                             (remove reserved-name?)
                             (keep (fn [name]
                                     (when-not (contains? nested-ids name)
-                                      (read-marker fs (turn-marker-path root name) name))))
+                                      (read-marker root fs (turn-marker-path root name) name))))
                             vec)
                        [])
         product      (into nested leftover)
@@ -601,7 +795,7 @@
                                     (when (str/ends-with? name ".edn")
                                       (let [id (subs name 0 (- (count name) 4))]
                                         (when-not (contains? product-ids id)
-                                          (read-marker fs (legacy-turn-marker-path root id) id))))))
+                                          (read-marker root fs (legacy-turn-marker-path root id) id))))))
                             vec)
                        [])]
     (into product legacy)))

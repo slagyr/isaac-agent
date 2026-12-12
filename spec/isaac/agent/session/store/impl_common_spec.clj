@@ -390,6 +390,46 @@
         (should= 1 (count found))
         (should= :hail (:source (first found)))))))
 
+(describe "impl-common one unreadable turn marker"
+
+  ;; A marker the EDN reader rejects must not abort the read of every marker:
+  ;; the weather sweep reads them all in one pass, and one bad record was
+  ;; stopping it for every record.
+
+  #_{:clj-kondo/ignore [:unresolved-symbol]}
+  (around [example]
+    (log/capture-logs
+      (nexus/-with-nexus {:fs (fs/mem-fs)}
+        (example))))
+
+  (it "skips a turn.edn the reader rejects and still returns the readable one"
+    (let [fs* (fs*)]
+      (fs/mkdirs fs* (str test-dir "/sessions/good"))
+      (fs/mkdirs fs* (str test-dir "/sessions/bad"))
+      (fs/spit fs* (sut/turn-marker-path test-dir "good")
+               (pr-str {:suspended true :retry-at "2026-04-21T10:00:00Z"}))
+      (fs/spit fs* (sut/turn-marker-path test-dir "bad")
+               "{:suspended true :observers [#object[isaac.agent.tool.subagent$observer_factory$fn$reify 0x1 \"not-edn\"]]}")
+      (let [found (sut/turn-markers* test-dir fs*)
+            ids   (set (map :session-id found))
+            logged (filter #(= :session/turn-marker-unreadable (:event %)) @log/captured-logs)
+            bad    (sut/turn-marker-path test-dir "bad")
+            asides (filter #(re-find #"turn\.edn\.unreadable-\d+" %)
+                           (or (fs/children fs* (fs/parent bad)) []))]
+        (should= #{"good"} ids)
+        (should= ["bad"] (mapv :session-id logged))
+        (should= 1 (count logged))
+        (should (every? :ex-class logged))
+        ;; Quarantine, not deletion: the bytes move aside and a second read
+        ;; neither sees the record nor logs it again.
+        (should-not (fs/exists? fs* bad))
+        (should= 1 (count asides))
+        (should (re-find #"#object" (fs/slurp fs* (str (fs/parent bad) "/" (first asides)))))
+        (sut/turn-markers* test-dir fs*)
+        (should= 1 (count (filter #(= :session/turn-marker-unreadable (:event %))
+                                  @log/captured-logs))))))
+  )
+
 (describe "impl-common chronicle-transcript"
 
   #_{:clj-kondo/ignore [:unresolved-symbol]}
@@ -588,5 +628,155 @@
       (sut/atomic-spit! fs* marker-path (sut/write-edn {:source :cli}))
       (should (sut/request-cancel!* test-dir session-id fs*))
       (should= true (:cancelled (edn/read-string (fs/slurp fs* marker-path))))))
+
+  (it "ends a turn whose marker the reader rejects instead of throwing"
+    (log/capture-logs
+      (make-crew-session!)
+      (let [fs*         (fs*)
+            marker-path (sut/turn-marker-path test-dir crew-id session-id)
+            poisoned    (str (pr-str {:suspended true
+                                      :observers [(reify Object (toString [_] "not-edn"))]})
+                             "\n")]
+        (fs/spit fs* marker-path poisoned)
+        (should= {:ended :unreadable} (sut/request-cancel!* test-dir session-id fs*))
+        (should-be-nil (sut/get-turn-marker* test-dir session-id fs*))
+        (should-be-nil (sut/get-cancellation-marker* test-dir session-id fs*))
+        (let [asides (filter #(re-find #"turn\.edn\.unreadable-\d+" %)
+                            (or (fs/children fs* (fs/parent marker-path)) []))]
+          (should-not (fs/exists? fs* marker-path))
+          (should= 1 (count asides))
+          (should= poisoned (fs/slurp fs* (str (fs/parent marker-path) "/" (first asides))))))))
+
+  )
+
+(describe "impl-common quarantine keeps both records"
+
+  ;; RealFs -move deletes a destination that already exists before renameTo.
+  ;; Two quarantines that land on one name must not: each record's bytes
+  ;; survive, and a move whose source is gone deletes nothing.
+
+  (it "keeps both records when two quarantines share one millisecond"
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-both-" (System/currentTimeMillis))
+          path (str dir "/turn.edn")
+          text "{:suspended true :observers [#object[some.class 0x1 \"poison\"]]}\n"]
+      (.mkdirs (java.io.File. dir))
+      (spit path text)
+      ;; The first call is forced onto one name. The second asks for that same
+      ;; name, finds it taken, and must take the next free name instead of
+      ;; overwriting. Forcing both calls onto one name is what v2 did, and it
+      ;; destroyed the first record. The taken name is an empty reservation,
+      ;; which is the state two calls produce when they read one millisecond.
+      ;; The second record does not land on the forced name: v2's move deletes
+      ;; the first file and then fails, so it keeps the bare turn.edn name,
+      ;; while a fix picks the next free suffix. Either way both byte copies
+      ;; must survive, so every aside is counted, not only the forced name.
+      (let [calls (atom 0)
+            real-name sut/quarantine-name]
+        (with-redefs [sut/quarantine-name
+                      (fn [fs* p now]
+                        (if (< (first (swap-vals! calls inc)) 2)
+                          (str p ".unreadable-1000")
+                          (real-name fs* p now)))]
+          (should (sut/quarantine-marker! (fs/real-fs) path))
+          (spit path text)
+          (should (sut/quarantine-marker! (fs/real-fs) path))))
+      (let [asides (->> (.listFiles (java.io.File. dir))
+                        (filter #(re-find #"turn\.edn\.unreadable-" (.getName %)))
+                        vec)]
+        (should= 2 (count asides))
+        (should (every? #(= text (slurp %)) asides))
+        (should-not (.exists (java.io.File. path))))))
+
+  (it "deletes nothing when the source has already vanished"
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-gone-" (System/currentTimeMillis))
+          dest (str dir "/turn.edn.unreadable-1000")
+          kept "{:suspended true :observers [#object[some.class 0x1 \"earlier\"]]}\n"]
+      (.mkdirs (java.io.File. dir))
+      (spit dest kept)
+      (should-be-nil (sut/quarantine-marker! (fs/real-fs) (str dir "/turn.edn")))
+      (should (.exists (java.io.File. dest)))
+      (should= kept (slurp dest))))
+
+  (it "drops its own empty reservation when the move does not land"
+    ;; v5 reserves nothing, so there is no empty file to drop. A name that
+    ;; already holds bytes is not ours to replace: the move is refused, both
+    ;; files survive byte for byte, and no empty file is created. The title is
+    ;; the bean scenario, kept so the acceptance maps.
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-collision-" (System/currentTimeMillis))
+          path (str dir "/turn.edn")
+          text "{:suspended true :observers [#object[some.class 0x1 \"poison\"]]}\n"
+          kept "{:suspended true :observers [#object[some.class 0x1 \"kept\"]]}\n"]
+      (.mkdirs (java.io.File. dir))
+      (spit path text)
+      (let [taken (sut/quarantine-name (fs/real-fs) path 1000)]
+        (spit taken kept)
+        (with-redefs [sut/quarantine-name (fn [_ _ _] taken)]
+          (should-be-nil (sut/quarantine-marker! (fs/real-fs) path)))
+        (should= kept (slurp taken))
+        (should= text (slurp path))
+        (should= 0 (count (filter #(zero? (.length %)) (.listFiles (java.io.File. dir))))))))
+
+  (it "leaves the source untouched and creates no empty file when the move is refused"
+    ;; Every name the move would take is occupied, so the move never lands.
+    ;; The source stays byte for byte and no new file appears.
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-refused-" (System/currentTimeMillis))
+          path (str dir "/turn.edn")
+          text "{:suspended true :observers [#object[some.class 0x1 \"poison\"]]}\n"]
+      (.mkdirs (java.io.File. dir))
+      (spit path text)
+      (with-redefs [sut/quarantine-name (fn [_ p _] (str p ".unreadable-taken"))]
+        (spit (str path ".unreadable-taken") "{:kept true}\n")
+        (should-be-nil (sut/quarantine-marker! (fs/real-fs) path))
+        (should= text (slurp path))
+        (should= "{:kept true}\n" (slurp (str path ".unreadable-taken")))
+        (should= 0 (count (filter #(zero? (.length %)) (.listFiles (java.io.File. dir)))))
+        (should= 2 (count (.listFiles (java.io.File. dir)))))))
+
+  (it "logs an unreadable marker once when a hard link cannot be made"
+    (log/capture-logs
+      (nexus/-with-nexus {:fs (fs/real-fs)}
+        (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-impossible-" (random-uuid))
+              path (str dir "/sessions/bad/turn.edn")]
+          (.mkdirs (java.io.File. (str dir "/sessions/bad")))
+          (spit path "#object[unreadable]")
+          (with-redefs [sut/quarantine-marker! (fn [_ _] nil)]
+            (sut/turn-markers* dir (fs/real-fs))
+            (sut/turn-markers* dir (fs/real-fs)))
+          (should= 1 (count (filter #(= :session/turn-marker-unreadable (:event %))
+                                    @log/captured-logs)))))))
+
+  (it "creates no file when the source has already vanished"
+    ;; Nothing is reserved before the move, so a source that is already gone
+    ;; leaves the directory exactly as it was.
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-empty-" (System/currentTimeMillis))
+          path (str dir "/turn.edn")]
+      (.mkdirs (java.io.File. dir))
+      (should-be-nil (sut/quarantine-marker! (fs/real-fs) path))
+      (should= 0 (count (.listFiles (java.io.File. dir))))))
+
+  (it "deletes only the source, and only after the link landed"
+    ;; The quarantine path may delete the source and nothing else. A collision
+    ;; deletes nothing; a landing deletes exactly the source. The real delete is
+    ;; counted through a file-tree snapshot, because babashka cannot redef a
+    ;; java interop var.
+    (let [dir  (str (System/getProperty "java.io.tmpdir") "/quarantine-deletes-" (System/currentTimeMillis))
+          path (str dir "/turn.edn")
+          text "{:suspended true}\n"
+          names (fn [] (set (map #(.getName %) (.listFiles (java.io.File. dir)))))]
+      (.mkdirs (java.io.File. dir))
+      (spit path text)
+      (with-redefs [sut/quarantine-name (fn [_ p _] (str p ".unreadable-taken"))]
+        (spit (str path ".unreadable-taken") "{:kept true}\n")
+        (let [before (names)]
+          (should-be-nil (sut/quarantine-marker! (fs/real-fs) path))
+          (should= before (names))
+          (should= text (slurp path))
+          (should= "{:kept true}\n" (slurp (str path ".unreadable-taken")))))
+      (.delete (java.io.File. (str path ".unreadable-taken")))
+      (let [before (names)]
+        (should (sut/quarantine-marker! (fs/real-fs) path))
+        (should-not (.exists (java.io.File. path)))
+        (should= (disj before "turn.edn") (disj (names) (first (filter #(.startsWith % "turn.edn.unreadable-") (names))))))))
+
 
   )

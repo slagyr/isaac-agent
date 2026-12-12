@@ -2,8 +2,12 @@
   (:require
     [isaac.agent.drive.weather :as sut]
     [isaac.foundation.fs :as fs]
+    [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.store.memory :as mem-store]
+    [isaac.agent.session.store.running :as running]
+    [isaac.agent.session.store.sidecar :as sc]
+    [isaac.agent.session.store.spi :as store]
     [speclj.core :refer :all])
   (:import
     (java.time Instant)))
@@ -117,4 +121,93 @@
       (should= true (:unavailable? result))
       (should= :auth (:reason result))
       (should= "OAuth2 token missing required scope: api:access" (:message result))))
+  )
+
+(describe "sweep isolation"
+
+  ;; The writer is pr-str. A resolved turn observer is a reify, which pr-str
+  ;; prints as #object[some.class ...], the tag the reader has no function for.
+  ;; One such record must not stop the sweep reaching the readable one after it.
+
+  (it "resumes the readable parked turn when an earlier marker is unreadable"
+    (log/capture-logs
+      (let [store (mem-store/create-store)
+            now   (Instant/parse "2026-04-21T10:00:00Z")
+            seen  (atom [])
+            roundtrip (fn [st session-id]
+                        (let [marker (get-in @(.-state st) [:turn-markers session-id])
+                              text   (pr-str marker)]
+                          (binding [*read-eval* false]
+                            (clojure.edn/read-string text))))]
+        (store/record-turn-marker! store "bad"
+                                   {:suspended true
+                                    :retry-at "2026-04-21T09:00:00Z"
+                                    :observers [(reify Object (toString [_] "not-edn"))]
+                                    :session-id "bad"})
+        (store/record-turn-marker! store "good"
+                                   {:suspended true :retry-at "2026-04-21T09:00:00Z"
+                                    :session-id "good"})
+        (with-redefs [store/get-turn-marker
+                      (fn [st session-id] (roundtrip st session-id))
+                      sut/resume-suspended!
+                      (fn [_store session-id _marker _now _trigger]
+                        (swap! seen conj session-id)
+                        {:stopReason "end-turn"})]
+          (sut/sweep-weather! {:session-store store :now now}))
+        (should= ["good"] @seen)
+        (let [logged (filter #(= :turn/sweep-record-failed (:event %)) @log/captured-logs)]
+          (should= ["bad"] (mapv :session-id logged))
+          (should= 1 (count logged))
+          (should (every? :ex-class logged))))))
+
+  (it "quarantines a poisoned marker once and still resumes the readable one"
+    (log/capture-logs
+      (nexus/-with-nexus {:fs (fs/real-fs)}
+      (let [root  (str (System/getProperty "java.io.tmpdir")
+                       "/sweep-weather-v2-" (System/currentTimeMillis))
+            f     (fs/real-fs)
+            store (sc/create-store root f)
+            now   (Instant/parse "2026-04-21T10:00:00Z")
+            seen  (atom [])
+            path  (str root "/sessions/cordelia/bad/turn.edn")
+            poison (str (pr-str {:suspended true
+                                 :retry-at "2026-04-21T09:00:00Z"
+                                 :session-id "bad"
+                                 :observers [(reify Object (toString [_] "not-edn"))]})
+                        "\n")]
+        (sc/create-session! root "good" {:crew "cordelia"} f)
+        (sc/create-session! root "bad" {:crew "cordelia"} f)
+        (store/record-turn-marker! store "good"
+                                   {:suspended true :retry-at "2026-04-21T09:00:00Z"})
+        (spit path poison)
+        (with-redefs [sut/resume-suspended!
+                      (fn [_store session-id _marker _now _trigger]
+                        (swap! seen conj session-id)
+                        {:stopReason "end-turn"})]
+          (sut/sweep-weather! {:session-store store :now now})
+          (sut/sweep-weather! {:session-store store :now now}))
+        (let [asides (->> (or (.listFiles (.getParentFile (java.io.File. path))) [])
+                          (filter #(re-matches #"turn\.edn\.unreadable-\d+" (.getName %)))
+                          vec)]
+          (should= ["good" "good"] @seen)
+          (should-not (.exists (java.io.File. path)))
+          (should= 1 (count asides))
+          (should= poison (slurp (first asides))))
+        (should= 1 (count (filter #(= :session/turn-marker-unreadable (:event %))
+                                  @log/captured-logs)))))))
+
+  (it "releases the running-turn claim when it quarantines the marker"
+    (nexus/-with-nexus {:fs (fs/real-fs)}
+      (let [root  (str (System/getProperty "java.io.tmpdir")
+                       "/sweep-weather-v3-claim-" (System/currentTimeMillis))
+            f     (fs/real-fs)
+            store (sc/create-store root f)
+            path  (str root "/sessions/cordelia/bad/turn.edn")]
+        (sc/create-session! root "bad" {:crew "cordelia"} f)
+        (spit path "{:suspended true :observers [#object[some.class 0x1 \"poison\"]]}\n")
+        (running/claim! root "bad" "cordelia" "turn-1" f)
+        (sut/sweep-weather! {:session-store store
+                             :now (Instant/parse "2026-04-21T10:00:00Z")})
+        (should-be-nil (running/entry root "bad" f))
+        (should-not (store/running-turn? store "bad")))))
   )

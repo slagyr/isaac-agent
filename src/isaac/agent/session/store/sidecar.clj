@@ -219,7 +219,11 @@
   (repair-transcript! [_ session-id]
     (boolean (c/repair-torn-transcript!* root (c/session-id session-id) fs)))
   (request-cancel! [_ session-id]
-    (boolean (c/request-cancel!* root session-id fs))))
+    ;; boolean of {:ended :unreadable} is true, and the CLI prints "cancelled"
+    ;; for exactly that. A turn whose marker was moved aside was not stamped
+    ;; :cancelled, so the map is returned as it is.
+    (let [result (c/request-cancel!* root session-id fs)]
+      (if (map? result) result (boolean result)))))
 
 (defn create-store
   ([root]

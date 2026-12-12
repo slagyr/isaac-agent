@@ -336,14 +336,14 @@
         (do (println (str "session not found: " session-id)) 1)))))
 
 (defn- cancel-session! [session-store session-id]
-  (when (store/request-cancel! session-store session-id)
+  (when-let [result (store/request-cancel! session-store session-id)]
     ;; The local CLI may not share the server's process. The marker is the
     ;; durable signal; when embedded, also interrupt its active tool hooks now.
     (when (and (store/in-flight? session-store session-id)
                (= (.pid (java.lang.ProcessHandle/current))
                   (:pid (store/running-turn-entry session-store session-id))))
       (cancellation/cancel! session-id))
-    true))
+    result))
 
 (defn- child-sessions [session-store parent]
   (->> (store/list-sessions session-store)
@@ -357,16 +357,23 @@
                                   ""
                                   "Stamp :cancelled on the session's in-progress turn marker. Fire-and-forget."])) 1)
     :else
-    (let [{session-store :store} (install-cli! opts)]
+    (let [{session-store :store} (install-cli! opts)
+          result (when (store/get-session session-store session-id)
+                   (cancel-session! session-store session-id))]
       (cond
         (nil? (store/get-session session-store session-id))
         (do (println (str "session not found: " session-id)) 1)
 
-        (cancel-session! session-store session-id)
+        result
         (do
           (doseq [child (child-sessions session-store session-id)]
             (cancel-session! session-store child))
-          (println (str "cancelled " session-id))
+          ;; :unreadable is a turn that was moved aside, not stamped. Saying
+          ;; "cancelled" for it tells the operator a stamp happened.
+          (println (str (if (= :unreadable (:ended result))
+                          "unreadable "
+                          "cancelled ")
+                        session-id))
           0)
 
         :else

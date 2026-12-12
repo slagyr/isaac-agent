@@ -2250,6 +2250,22 @@
   (await-turn!)
   (g/should (nil? (with-feature-fs #(store/get-turn-marker (session-store) session-name)))))
 
+(defn seed-unreadable-turn-marker [session-name]
+  "Writes the unpatched writer's shape: pr-str of a reify under :observers,
+   which the marker reader has no function for."
+  (with-feature-fs
+    (fn []
+      (let [f    (fs/instance)
+            loc  (session-impl-common/resolve-session-loc (root-dir) session-name f)
+            path (str (or (:dir loc)
+                          (session-impl-common/session-dir (root-dir) (:crew loc) session-name))
+                      "/turn.edn")]
+        (fs/spit f path
+                 (str (pr-str {:suspended true
+                               :session-id session-name
+                               :observers [(reify Object (toString [_] "not-edn"))]})
+                      "\n"))))))
+
 (defn seed-turn-marker [session-name delivery-id]
   (with-feature-fs
     #(store/record-turn-marker! (session-store) session-name
@@ -2408,6 +2424,9 @@
 
 (defthen #"no turn marker exists for session \"([^\"]+)\"" isaac.agent.session.session-steps/no-turn-marker
   "Awaits the turn and asserts its durable marker was cleared on completion.")
+
+(defgiven #"session \"([^\"]+)\" has a turn marker the reader rejects" isaac.agent.session.session-steps/seed-unreadable-turn-marker
+  "Writes a turn.edn the marker reader rejects: pr-str of a reify under :observers.")
 
 (defgiven #"a turn marker exists for session \"([^\"]+)\" referencing delivery \"([^\"]+)\"" isaac.agent.session.session-steps/seed-turn-marker
   "Seeds an orphan turn marker (no live in-flight entry) referencing a hail delivery.")

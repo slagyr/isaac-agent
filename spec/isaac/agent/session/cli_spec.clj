@@ -270,6 +270,30 @@
       (should= "ketch" (:crew (helper/get-session "/test/sessions" "skipper")))
       (should-not-be-nil (helper/get-session "/test/sessions" "joe"))))
 
+  (it "reports unreadable when the marker the reader rejects is moved aside"
+    ;; install-cli! keeps a store that is already registered and a config
+    ;; snapshot that is already committed, and ensure-runtime! runs its
+    ;; install thunk once per function identity for the process. A planted
+    ;; isaac.edn and a cleared :sessions slot therefore change nothing the
+    ;; CLI reads: cancel still opens the fixture store at "/test/sessions".
+    ;; The marker is planted where that store's root and the committed crew
+    ;; say it lives, and the runtime slots this example touches are put back.
+    (let [root    "/test/sessions"
+          prior   (nexus/necho)
+          marker  "{:suspended true :observers [#object[some.class 0x1 \"poison\"]]}\n"
+          session (helper/create-session! root "poisoned" {:crew "cordelia"})]
+      (try
+        (fs/spit (nexus/get :fs)
+                 (common/turn-marker-path root (:crew session) "poisoned")
+                 marker)
+        (let [out (with-out-str
+                    (should= 0 (sut/run-fn {:home "/test" :_raw-args ["cancel" "poisoned"]})))]
+          (should-contain "unreadable poisoned" out)
+          (should-not (re-find #"cancelled poisoned" out))
+          (should-be-nil (store/get-turn-marker (store/registered-store) "poisoned")))
+        (finally
+          (nexus/install! prior)))))
+
   (it "cancels a live session, reports it, and exits 0 (isaac-3mtu)"
     (helper/create-session! "/test/sessions" "engine-room" {:crew "scrapper"})
     (store/record-turn-marker! (store/registered-store) "engine-room"

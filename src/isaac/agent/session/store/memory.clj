@@ -526,7 +526,13 @@
   (clear-turn-marker! [_ session-id]
     (swap! state update :turn-markers dissoc (c/session-id session-id)))
   (get-turn-marker [_ session-id]
-    (get-in @state [:turn-markers (c/session-id session-id)]))
+    (let [id (c/session-id session-id)]
+      (or (get-in @state [:turn-markers id])
+          ;; A marker the reader rejects is not in the atom: the sweep that
+          ;; planted it could not read it. The durable record is the one the
+          ;; CLI's "no turn marker" check has to see as gone after quarantine.
+          (when root
+            (c/get-turn-marker* root id (fs/instance))))))
   (claim-running-turn! [_ session-id crew turn-id]
     (if root
       (when-let [entry (running/claim! root session-id crew turn-id (fs/instance))]
@@ -572,7 +578,13 @@
           (when root
             (c/request-cancel!* root id (fs/instance)))
           true)
-        false))))
+        ;; No in-memory marker. The durable record may still be one the reader
+        ;; rejects, which is exactly the turn cancel has to end. boolean of
+        ;; {:ended :unreadable} is true, and the CLI prints "cancelled" for
+        ;; that, so the map is returned as it is.
+        (when root
+          (let [result (c/request-cancel!* root id (fs/instance))]
+            (if (map? result) result (boolean result))))))))
 
 ;; endregion
 

@@ -3,6 +3,7 @@
   (:require
     [isaac.agent.attention :as attention]
     [isaac.agent.charge :as charge]
+    [isaac.agent.drive.observer :as observer]
     [isaac.agent.comm.null :as null-comm]
     [isaac.foundation.config.loader :as loader]
     [isaac.foundation.logger :as log]
@@ -96,7 +97,10 @@
                                 :retry-at       (iso retry-at)
                                 :suspend-count  suspend-count)
                         (or observers (:observers existing))
-                        (assoc :observers (or observers (:observers existing)))
+                        ;; Refs only. A resolved observer is a reify; pr-str writes that as
+                        ;; #object[...], the tag the marker reader has no function for.
+                        (assoc :observers (into [] (filter #(or (keyword? %) (sequential? %)))
+                                                (or observers (:observers existing))))
                         (or turn-id (:turn-id existing))
                         (assoc :turn-id (or turn-id (:turn-id existing)))
                         (or model-override (:model-override existing))
@@ -152,7 +156,10 @@
                                    :comm           null-comm/channel
                                    :from-queue?    true
                                    :model-override (:model-override marker)
-                                   :observers      (:observers marker)
+                                   :observers      (let [refs (:observers marker)]
+                                                     (if (every? #(satisfies? observer/TurnObserver %) refs)
+                                                       refs
+                                                       (:observers (observer/resolve-submitted refs))))
                                    :turn-id        (:turn-id marker)}))]
         (when-not (= "suspended" (:stopReason result))
           (store/clear-turn-marker! store session-id))
@@ -173,9 +180,16 @@
       (doseq [marker (store/orphaned-turn-markers session-store)
               :when (true? (:suspended marker))
               :let [session-id (or (:session-id marker) (:session marker))]]
-        (when (attention-due? marker now* attention-ms)
-          (post-attention! session-store session-id marker cfg now*))
-        (when (retry-due? marker now*)
-          (resume-suspended! session-store session-id
-                             (or (store/get-turn-marker session-store session-id) marker)
-                             now* trigger))))))
+        ;; Per record: one marker that throws (bad :retry-at, a resume failure)
+        ;; must not stop the sweep from reaching the records after it.
+        (try
+          (when (attention-due? marker now* attention-ms)
+            (post-attention! session-store session-id marker cfg now*))
+          (when (retry-due? marker now*)
+            (resume-suspended! session-store session-id
+                               (or (store/get-turn-marker session-store session-id) marker)
+                               now* trigger))
+          (catch Exception e
+            (log/error :turn/sweep-record-failed
+                       :session-id (str session-id)
+                       :ex-class (.getName (class e)))))))))

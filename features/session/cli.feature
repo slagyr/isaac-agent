@@ -396,7 +396,6 @@ Feature: Sessions Command
       | key       | value |
       | cancelled | true  |
 
-  @wip
   Scenario: sessions cancel on a marker the reader rejects reports unreadable
     Given the following sessions exist:
       | name     | crew      |
