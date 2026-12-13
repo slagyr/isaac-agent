@@ -1051,7 +1051,7 @@
         (update :output-tokens #(or % 0))
         (update :total-tokens #(or % 0)))))
 
-(defn read-sidecar-store [with-session-defaults-fn root fs]
+(defn read-sidecar-store [_with-session-defaults-fn root fs]
   (let [index (read-index fs root)
         key [fs root]]
     (when (and (not (contains? @backfilled-indexes key))
@@ -1063,15 +1063,6 @@
           (repair-index! fs root))))
     (into {} (map (fn [[id row]] [id (index-listing-defaults (assoc row :id id))])
                   (read-index fs root)))))
-
-(defn read-full-sidecar-store [with-session-defaults-fn root fs]
-  (into {} (keep (fn [[id row]]
-                   (let [loc (resolve-session-loc root id fs)]
-                     (when loc
-                       (let [path (str (:dir loc) "/session.edn")]
-                         (when (exists?* fs path)
-                           (read-session-entry-at with-session-defaults-fn root id path fs))))))
-                 (read-index fs root))))
 
 (defn normalize-index-store [with-session-defaults-fn raw]
   (if (map? raw)

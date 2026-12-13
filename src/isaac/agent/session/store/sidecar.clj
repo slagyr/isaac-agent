@@ -67,7 +67,7 @@
     (c/upsert-index-row! fs root id (assoc (c/listing-row entry) :crew crew))))
 
 (defn- read-session-store [root fs]
-  (c/read-full-sidecar-store with-session-defaults root fs))
+  (read-sidecar-store root fs))
 
 (defn- update-sidecar-entry! [root identifier updater fs]
   (when-let [current (c/read-session-entry-for with-session-defaults root identifier fs)]

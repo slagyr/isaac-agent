@@ -108,6 +108,15 @@
         (when-not (System/getProperty "babashka.version")
           (should (< (/ (- (System/nanoTime) started) 1e6) 200.0))))))
 
+  (it "creates a session without opening the other sessions' sidecars"
+    (let [fs* (nexus/get :fs)]
+      (store/open-session! (s) "beacon" {:crew "main"})
+      (let [reads (atom [])
+            slurp fs/slurp]
+        (with-redefs [fs/slurp (fn [f path] (swap! reads conj path) (slurp f path))]
+          (store/open-session! (s) "lantern" {:crew "main"}))
+        (should (empty? (filter #(re-find #"/beacon/session\.edn$" %) @reads))))))
+
   (it "returns indexed selectors without opening transcripts after a restart"
     (let [fs* (nexus/get :fs)
           writer (s)]
