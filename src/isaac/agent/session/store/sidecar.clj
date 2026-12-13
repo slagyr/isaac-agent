@@ -64,7 +64,10 @@
         path        (str dir "/session.edn")]
     (c/atomic-spit! fs path
                     (c/write-edn (dissoc entry :session-file :effective-history-offset)))
-    (c/upsert-index-row! fs root id (assoc (c/listing-row entry) :crew crew))))
+    (c/upsert-index-row! fs root id
+                         (cond-> (assoc (c/listing-row entry) :crew crew)
+                           (some? (get-in (c/read-index fs root) [id :preview]))
+                           (assoc :preview (get-in (c/read-index fs root) [id :preview]))))))
 
 (defn- read-session-store [root fs]
   (read-sidecar-store root fs))

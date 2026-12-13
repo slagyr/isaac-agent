@@ -97,7 +97,7 @@
       (c/write-index! fs* test-dir
                       (into {} (map (fn [n] [(str "indexed-" n)
                                            {:id (str "indexed-" n) :crew "main" :name (str "Indexed " n)
-                                            :title nil :parent nil :tags #{} :origin {:kind :lido}
+                                            :title nil :parent nil :tags #{} :preview nil :origin {:kind :lido}
                                             :created-at "2026-01-01T00:00:00" :updated-at "2026-01-01T00:00:00"}])
                                     (range 3001))))
       (let [slurp fs/slurp

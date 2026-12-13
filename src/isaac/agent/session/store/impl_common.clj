@@ -602,7 +602,7 @@
                                                        :session-policy :history-retention :compaction-count
                                                        :segment :input-tokens :turn-input-tokens :last-input-tokens
                                                        :last-output-tokens :output-tokens :total-tokens :cache-read :cache-write]))]
-    (merge (zipmap (remove #{:preview} listing-fields) (repeat nil)) row)))
+    (merge (zipmap listing-fields (repeat nil)) row)))
 
 (defn preview-text [entry]
   (when (and (= "message" (:type entry)) (= "user" (get-in entry [:message :role])))
@@ -619,7 +619,8 @@
   (let [scanned (scan-session-dirs fs root)
         current (read-index fs root)
         rebuilt (reduce-kv (fn [m id loc]
-                             (assoc m id (merge (select-keys (get current id) [:updated-at])
+                             (assoc m id (merge (zipmap listing-fields (repeat nil))
+                                                (select-keys (get current id) [:updated-at])
                                                 (listing-row loc)
                                                 (when-let [preview (or (:preview (get current id))
                                                                        (some preview-text (read-chronicle root id fs)))]
@@ -1055,7 +1056,7 @@
   (let [index (read-index fs root)
         key [fs root]]
     (when (and (not (contains? @backfilled-indexes key))
-               (some (fn [[_ row]] (not (every? #(contains? row %) (remove #{:preview} listing-fields)))) index))
+               (some (fn [[_ row]] (not (every? #(contains? row %) listing-fields))) index))
       (locking backfilled-indexes
         (when-not (contains? @backfilled-indexes key)
           (swap! backfilled-indexes conj key)
