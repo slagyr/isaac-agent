@@ -121,7 +121,7 @@
         {:key   (str "crew." crew-id ".tools.directories")
          :value (str "includes the Isaac state directory (" root ") — use :cwd for the session workspace")}
 
-        (and user-home (fs-bounds/path-inside? user-home directory)
+        (and user-home (fs-bounds/path-inside? directory user-home)
              (not= (fs-bounds/canonical-path user-home)
                    (fs-bounds/canonical-path directory)))
         {:key   (str "crew." crew-id ".tools.directories")

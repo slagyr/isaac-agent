@@ -146,6 +146,21 @@
           (should= 1 (count warnings))
           (should (re-find #"user home" (:value (first warnings)))))))
 
+    (it "does not warn for a crew directory inside the user home"
+      (binding [root/*user-home* "/tmp/user"]
+        (let [{:keys [warnings]} (sut/check-crew-broad-directories
+                                   {:config {:root "/isaac-state" :crew {:scrapper {:tools {:directories {:allow ["/tmp/user/agents/work"]}}}}}
+                                    :root   "/isaac-state"})]
+          (should= [] warnings))))
+
+    (it "warns when a crew directory is a parent of the user home"
+      (binding [root/*user-home* "/tmp/user"]
+        (let [{:keys [warnings]} (sut/check-crew-broad-directories
+                                   {:config {:root "/isaac-state" :crew {:scrapper {:tools {:directories {:allow ["/tmp"]}}}}}
+                                    :root   "/isaac-state"})]
+          (should= 1 (count warnings))
+          (should (re-find #"parent of the user home" (:value (first warnings)))))))
+
     (it "skips every broad-directory warning for an acknowledged crew"
       (binding [root/*user-home* "/tmp/isaac-home"]
         (let [{:keys [warnings]} (sut/check-crew-broad-directories

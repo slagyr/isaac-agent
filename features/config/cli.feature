@@ -169,7 +169,6 @@ Feature: Config Command
     And the stdout contains "OK"
     And the exit code is 0
 
-  @wip
   Scenario: validate does not warn for a crew directory inside the user home (isaac-d6ax)
     Given the user home directory is "/tmp/user"
     And config file "isaac.edn" containing:
@@ -184,7 +183,6 @@ Feature: Config Command
     And the stdout contains "OK"
     And the exit code is 0
 
-  @wip
   Scenario: validate warns when a crew directory is a parent of the user home (isaac-d6ax)
     Given the user home directory is "/tmp/user"
     And config file "isaac.edn" containing:
