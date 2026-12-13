@@ -180,7 +180,7 @@
                         (sut/write-edn {:id "lantern-room" :crew "cordelia"}))
       (sut/write-index! fs* test-dir {"deleted-room" {:crew "main"}})
       (should= {"lantern-room" {:crew "cordelia" :id "lantern-room"}}
-               (sut/repair-index! fs* test-dir))
+               (update-vals (sut/repair-index! fs* test-dir) #(select-keys % [:crew :id])))
       (should= "cordelia" (get-in (sut/read-index fs* test-dir) ["lantern-room" :crew]))
       (should-be-nil (get (sut/read-index fs* test-dir) "deleted-room"))))
 

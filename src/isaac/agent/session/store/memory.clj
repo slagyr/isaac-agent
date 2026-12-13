@@ -81,10 +81,9 @@
                             (assoc-in [:transcripts id] (vec transcript))))
           entry))))
 
-(defn- hydrate-all! [root state]
-  (when root
-    (doseq [id (keys (c/read-index (fs/instance) root))]
-      (ensure-hydrated! root state id))))
+(defn- listing-store [root state]
+  (let [indexed (if root (c/read-sidecar-store identity root (fs/instance)) {})]
+    (merge indexed (:sessions @state))))
 
 ;; endregion
 
@@ -241,22 +240,18 @@
           renamed))))
 
   (list-sessions [_]
-    (hydrate-all! root state)
-    (->> (vals (:sessions @state)) (sort-by :id) vec))
+    (->> (vals (listing-store root state)) (sort-by :id) vec))
 
   (query-sessions [_ opts]
-    (c/query-sessions (fn [_ _] (into {} (map (juxt :id identity) (vals (:sessions @state))))) root opts nil))
+    (c/query-sessions (fn [_ _] (listing-store root state)) root opts nil))
 
   (list-sessions-by-agent [_ agent]
-    (hydrate-all! root state)
-    (->> (vals (:sessions @state))
-         (sort-by :id)
+    (->> (vals (listing-store root state))
          (filter #(= agent (:crew %)))
-         vec))
+         (sort-by :id) vec))
 
   (most-recent-session [_]
-    (hydrate-all! root state)
-    (->> (vals (:sessions @state)) (sort-by #(or (:updated-at %) "")) last))
+    (->> (vals (listing-store root state)) (sort-by #(or (:updated-at %) "")) last))
 
   (get-session [_ name]
     (let [id (c/session-id name)]
@@ -323,11 +318,13 @@
       (when root
         (append-transcript-line! root id entry)
         (when-let [sess (get-in @state [:sessions id])]
-          (c/upsert-index-row! (fs/instance) root id
-                               (cond-> (c/listing-row sess)
-                                 (and (= "user" (:role normalized-msg))
-                                      (nil? (get-in (c/read-index (fs/instance) root) [id :preview])))
-                                 (assoc :preview (c/preview-text entry))))))
+          (let [preview (when (and (= "user" (:role normalized-msg))
+                                   (nil? (get-in (c/read-index (fs/instance) root) [id :preview])))
+                          (c/preview-text entry))]
+            (when preview
+              (swap! state assoc-in [:sessions id :preview] preview))
+            (c/upsert-index-row! (fs/instance) root id
+                                 (cond-> (c/listing-row sess) preview (assoc :preview preview))))))
       entry))
 
   (append-ack! [_ name {:keys [text model]}]

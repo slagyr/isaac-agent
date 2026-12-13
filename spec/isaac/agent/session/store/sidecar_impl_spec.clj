@@ -108,6 +108,18 @@
         (when-not (System/getProperty "babashka.version")
           (should (< (/ (- (System/nanoTime) started) 1e6) 200.0))))))
 
+  (it "returns indexed selectors without opening transcripts after a restart"
+    (let [fs* (nexus/get :fs)
+          writer (s)]
+      (store/open-session! writer "beacon" {:crew "main" :origin {:kind :lido} :tags #{:watch}})
+      (store/append-message! writer "beacon" {:role "user" :content "First light"})
+      (let [reads (atom [])
+            slurp fs/slurp]
+        (with-redefs [fs/slurp (fn [f path] (swap! reads conj path) (slurp f path))]
+          (should= "First light" (:preview (first (:sessions (store/query-sessions (s) {:search "light"})))))
+          (should= #{:watch} (:tags (first (store/list-sessions (s))))))
+        (should (empty? (filter #(re-find #"(?:session\.edn|\.ednl)$" %) @reads))))))
+
   (it "keeps listing fields current through title, tags, crew and first message"
     (let [session-store (s)
           fs* (nexus/get :fs)]
