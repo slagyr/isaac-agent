@@ -45,6 +45,21 @@
 
   (around [example] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (example)))
 
+  (it "lists a persisted session from the index without hydrating its transcript"
+    (let [root "/memory-listing"
+          writer (sut/create-store root)
+          fs* (fs/instance)]
+      (store/open-session! writer "beacon" {:crew "cordelia" :origin {:kind :lido}})
+      (store/append-message! writer "beacon" {:role "user" :content "Lantern lit"})
+      (let [reader (sut/create-store root)
+            reads (atom [])
+            slurp fs/slurp]
+        (with-redefs [fs/slurp (fn [f path] (swap! reads conj path) (slurp f path))]
+          (should= "Lantern lit" (:preview (first (:sessions (store/query-sessions reader {:search "Lantern"})))))
+          (should= 1 (count (store/list-sessions reader)))
+          (should= "beacon" (store/default-session reader "cordelia" {})))
+        (should (empty? (filter #(re-find #"(?:session\.edn|\.ednl)$" %) @reads))))))
+
   (describe "repair-transcript!"
 
     (it "truncates a torn trailing line on disk and in memory"
