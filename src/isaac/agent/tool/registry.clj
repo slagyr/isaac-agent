@@ -12,7 +12,8 @@
     [isaac.agent.tool.fs-bounds :as fs-bounds]
     [isaac.agent.tool.names :as names]
     [isaac.agent.tool.output-cap :as output-cap])
-  (:import (java.security MessageDigest)
+  (:import (clojure.lang ArityException)
+           (java.security MessageDigest)
            (java.util.concurrent ExecutionException)))
 
 ;; region ----- State -----
@@ -90,7 +91,11 @@
              :when unavailable
              ns-str (try
                       (let [report (some-> unavailable requiring-resolve var-get)]
-                        (or (when report (report)) []))
+                        (or (when report
+                              (try (report)
+                                   (catch ArityException e
+                                     (report module-index))))
+                            []))
                       (catch Throwable e
                         (log/error :tool/provider-failed
                                    (merge {:provider provider-id} (throwable/log-fields e)))

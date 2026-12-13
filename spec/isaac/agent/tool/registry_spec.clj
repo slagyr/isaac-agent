@@ -403,6 +403,7 @@
   ;; endregion ^^^^^ Tool Definitions for Prompts ^^^^^
 
   (defn down-lens [] ["lens"])
+(defn down-with-index [index] (when (:test index) ["index"]))
 (defn down-boom [] (throw (Exception. "down")))
 
   ;; region ----- Tool Providers -----
@@ -419,6 +420,11 @@
                                       :boom {:unavailable 'isaac.agent.tool.registry-spec/down-boom}}}}}]
         (should= ["lens"] (sut/unavailable-namespaces index))
         (should (some #(= :tool/provider-failed (:event %)) @log/captured-logs))))
+
+    (it "passes the module index to providers that accept it"
+      (let [index {:test {:manifest {:isaac.agent/tool-providers
+                                     {:indexed {:unavailable 'isaac.agent.tool.registry-spec/down-with-index}}}}}]
+        (should= ["index"] (sut/unavailable-namespaces index))))
 
     (it "execute asks a provider for an allowed tool nobody registered"
       (let [result (sut/execute "lens__catalog" {} #{:lens/catalog} provider-index)]
