@@ -169,6 +169,56 @@ Feature: Config Command
     And the stdout contains "OK"
     And the exit code is 0
 
+  @wip
+  Scenario: validate does not warn for a crew directory inside the user home (isaac-d6ax)
+    Given the user home directory is "/tmp/user"
+    And config file "isaac.edn" containing:
+      """
+      {:defaults  {:frequencies {:crew :worker} :crew {:model :llama}}
+       :crew      {:worker {:tools {:directories {:allow ["/tmp/user/agents/work"]}}}}
+       :models    {:llama {:model "llama3.3:1b" :provider :anthropic}}
+       :providers {:anthropic {}}}
+      """
+    When isaac is run with "config validate"
+    Then the stderr does not contain "user home"
+    And the stdout contains "OK"
+    And the exit code is 0
+
+  @wip
+  Scenario: validate warns when a crew directory is a parent of the user home (isaac-d6ax)
+    Given the user home directory is "/tmp/user"
+    And config file "isaac.edn" containing:
+      """
+      {:defaults  {:frequencies {:crew :worker} :crew {:model :llama}}
+       :crew      {:worker {:tools {:directories {:allow ["/tmp"]}}}}
+       :models    {:llama {:model "llama3.3:1b" :provider :anthropic}}
+       :providers {:anthropic {}}}
+      """
+    When isaac is run with "config validate"
+    Then the stderr matches:
+      | pattern                                    |
+      | warning: :crew\.worker\.tools\.directories |
+      | parent of the user home                    |
+    And the stdout contains "OK"
+    And the exit code is 0
+
+  Scenario: validate warns when a crew directory is the user home itself (isaac-d6ax guard)
+    Given the user home directory is "/tmp/user"
+    And config file "isaac.edn" containing:
+      """
+      {:defaults  {:frequencies {:crew :worker} :crew {:model :llama}}
+       :crew      {:worker {:tools {:directories {:allow ["/tmp/user"]}}}}
+       :models    {:llama {:model "llama3.3:1b" :provider :anthropic}}
+       :providers {:anthropic {}}}
+      """
+    When isaac is run with "config validate"
+    Then the stderr matches:
+      | pattern                                    |
+      | warning: :crew\.worker\.tools\.directories |
+      | entire user home                           |
+    And the stdout contains "OK"
+    And the exit code is 0
+
   Scenario: validate rejects the retired :role directory token
     Given config file "isaac.edn" containing:
       """
