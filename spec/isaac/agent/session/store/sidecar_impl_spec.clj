@@ -108,6 +108,20 @@
         (when-not (System/getProperty "babashka.version")
           (should (< (/ (- (System/nanoTime) started) 1e6) 200.0))))))
 
+  (it "backfills an old index once and reads no sidecars on subsequent listings"
+    (let [fs* (nexus/get :fs)
+          id "old-beacon"
+          path (c/session-edn-path test-dir "main" id)
+          reads (atom [])
+          slurp fs/slurp]
+      (c/mkdirs*! fs* (c/session-dir test-dir "main" id))
+      (c/atomic-spit! fs* path (c/write-edn {:id id :name id :crew "main" :title "Beacon"}))
+      (c/write-index! fs* test-dir {id {:crew "main"}})
+      (with-redefs [fs/slurp (fn [f p] (swap! reads conj p) (slurp f p))]
+        (should= "Beacon" (:title (first (store/list-sessions (s)))))
+        (should= "Beacon" (:title (first (store/list-sessions (s))))))
+      (should= 1 (count (filter #(= path %) @reads)))))
+
   (it "creates a session without opening the other sessions' sidecars"
     (let [fs* (nexus/get :fs)]
       (store/open-session! (s) "beacon" {:crew "main"})
