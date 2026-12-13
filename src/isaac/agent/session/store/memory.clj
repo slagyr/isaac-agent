@@ -556,8 +556,8 @@
           recent  (or (when crew-id
                         (last (sort-by #(or (:updated-at %) "")
                                        (filter #(= crew-id (:crew %))
-                                               (vals (:sessions @state))))))
-                      (->> (vals (:sessions @state)) (sort-by #(or (:updated-at %) "")) last))]
+                                               (vals (listing-store root state))))))
+                      (->> (vals (listing-store root state)) (sort-by #(or (:updated-at %) "")) last))]
       (:id recent)))
   (repair-transcript! [_ session-id]
     (let [id (c/session-id session-id)]

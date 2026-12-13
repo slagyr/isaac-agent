@@ -56,7 +56,8 @@
             slurp fs/slurp]
         (with-redefs [fs/slurp (fn [f path] (swap! reads conj path) (slurp f path))]
           (should= "Lantern lit" (:preview (first (:sessions (store/query-sessions reader {:search "Lantern"})))))
-          (should= 1 (count (store/list-sessions reader))))
+          (should= 1 (count (store/list-sessions reader)))
+          (should= "beacon" (store/default-session reader "cordelia" {})))
         (should (empty? (filter #(re-find #"(?:session\.edn|\.ednl)$" %) @reads))))))
 
   (describe "repair-transcript!"
