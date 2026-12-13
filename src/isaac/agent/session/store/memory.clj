@@ -307,24 +307,24 @@
                           :timestamp now
                           :message   normalized-msg
                           :cwd       (:cwd message)
-                          :tokens    (:tokens normalized-msg)}]
+                          :tokens    (:tokens normalized-msg)}
+          preview        (when (and (= "user" (:role normalized-msg))
+                                    (nil? (:preview session))
+                                    (or (not root)
+                                        (nil? (get-in (c/read-index (fs/instance) root) [id :preview]))))
+                           (c/preview-text entry))]
       (swap! state (fn [s]
                      (-> s
                          (update-in [:transcripts id] (fnil conj []) entry)
                          (update-in [:sessions id]
                                     (fn [sess]
                                       (cond-> (assoc sess :updated-at now)
-                                        resolved-agent             (assoc :crew resolved-agent)))))))
+                                        resolved-agent (assoc :crew resolved-agent)
+                                        (and preview (nil? (:preview sess))) (assoc :preview preview)))))))
       (when root
         (append-transcript-line! root id entry)
         (when-let [sess (get-in @state [:sessions id])]
-          (let [preview (when (and (= "user" (:role normalized-msg))
-                                   (nil? (get-in (c/read-index (fs/instance) root) [id :preview])))
-                          (c/preview-text entry))]
-            (when preview
-              (swap! state assoc-in [:sessions id :preview] preview))
-            (c/upsert-index-row! (fs/instance) root id
-                                 (cond-> (c/listing-row sess) preview (assoc :preview preview))))))
+          (c/upsert-index-row! (fs/instance) root id (c/listing-row sess))))
       entry))
 
   (append-ack! [_ name {:keys [text model]}]
