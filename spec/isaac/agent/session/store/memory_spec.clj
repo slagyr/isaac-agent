@@ -45,6 +45,16 @@
 
   (around [example] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (example)))
 
+  (it "keeps the first user line available for listing and search without persistence"
+    (let [s (sut/create-store)]
+      (store/open-session! s "beacon" {:crew "main"})
+      (store/append-message! s "beacon" {:role "assistant" :content "Ready"})
+      (store/append-message! s "beacon" {:role "user" :content "First light\nNext line"})
+      (store/append-message! s "beacon" {:role "user" :content "Second light"})
+      (should= "First light" (:preview (first (store/list-sessions s))))
+      (should= "beacon" (-> (store/query-sessions s {:search "First light"}) :sessions first :id))
+      (should= 0 (:count (store/query-sessions s {:search "Second light"})))))
+
   (it "lists a persisted session from the index without hydrating its transcript"
     (let [root "/memory-listing"
           writer (sut/create-store root)
