@@ -122,7 +122,6 @@ Feature: Who said what — a message keeps its sender, and the crew is told
   # with the session nonce, which the message text cannot forge. The standing
   # rules tell the crew the difference.
 
-  @wip
   Scenario: a sender the comm verified is named where the message text cannot forge it
     Given the following model responses are queued:
       | type | content      | model |

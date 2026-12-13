@@ -598,7 +598,16 @@ comm should name individual speakers via `isaac.agent.api/identify` with a
 handle map (`{:kind :handle :comm … :id … :email … :name …}`). It uses the
 installed identifiers, returns unknown handles unchanged, skips failing
 identifiers with a warning, and preserves the caller's `:authenticated` claim.
-The label exists only in the prompt, never in the saved transcript text.
+A name before a message is only a label, not evidence of authentication. For a
+comm-verified outside sender, the comm passes `:from {:kind :handle :comm
+:<comm> :id "<arriving-id>" :authenticated true}` on the turn (and may include
+`:name`). A resolved contact preserves the comm and arriving handle. Only on
+that current turn, the nonce-tagged trusted block names the sender as
+`Sender: <name> (<arriving-id>), verified by <comm>` (or just `<id>` when
+there is no distinct name), alongside guidance and origin when present. Without
+`:authenticated true`, no Sender line is added. The block is never saved in
+the transcript or replayed on later turns; the label still is. The label
+exists only in the prompt, never in the saved transcript text.
 
 An observer can be attached per turn (`--observer lookout`, or
 `name:params`) to narrate lifecycle events (turn started/ended, with

@@ -12,7 +12,7 @@
 (defn allows-effort? [model-cfg]
   (get (or model-cfg {}) :allows-effort true))
 
-(defn build-chat-request [p {:keys [boot-files crew effort guidance model nonce origin preamble rules-text session-name skill-menu-text soul transcript tools sections]}]
+(defn build-chat-request [p {:keys [boot-files crew effort guidance model nonce origin from preamble rules-text session-name skill-menu-text soul transcript tools sections]}]
   (let [prompt-out (api/build-prompt p {:boot-files      boot-files
                                         :sections        sections
                                         :crew            crew
@@ -20,6 +20,7 @@
                                         :model           model
                                         :nonce           nonce
                                         :origin          origin
+                                        :from            from
                                         :preamble        preamble
                                         :rules-text      rules-text
                                         :session-name    session-name
