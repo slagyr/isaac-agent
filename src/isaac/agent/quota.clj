@@ -16,8 +16,30 @@
 
 (def ^:dynamic *now* nil)
 (defonce ^:private cache* (atom {}))
-(defn clear-cache! [] (reset! cache* {}))
-(defn- now [] (or *now* (java.time.Instant/now)))
+(defonce ^:private refreshing* (atom #{}))
+(defn clear-cache! [] (reset! cache* {}) (reset! refreshing* #{}))
+
+(defn held-report [id]
+  (:report (get @cache* id)))
+
+(defn hold-report! [id report]
+  (swap! cache* assoc id {:timestamp (.toEpochMilli (or *now* (java.time.Instant/now))) :report report}))
+
+(declare reports)
+
+(defn refresh-held! [id]
+  (let [entry (get @cache* id)
+        now-ms (.toEpochMilli (or *now* (java.time.Instant/now)))]
+    (when (or (nil? entry) (>= (- now-ms (:timestamp entry)) 600000))
+      (locking refreshing*
+        (when-not (contains? @refreshing* id)
+          (swap! refreshing* conj id)
+          (future
+            (try
+              (reports id)
+              (finally (swap! refreshing* disj id)))))))))
+(defn current-time [] (or *now* (java.time.Instant/now)))
+(defn- now [] (current-time))
 (defn- date [instant] (java.util.Date/from instant))
 (defn- epoch-date [seconds] (date (java.time.Instant/ofEpochSecond (long seconds))))
 (defn- iso-date [s] (date (.toInstant (java.time.OffsetDateTime/parse s))))

@@ -2,6 +2,7 @@
   (:require
     [babashka.http-client :as http]
     [cheshire.core :as json]
+    [clojure.string :as str]
     [gherclj.core :as g :refer [defgiven helper!]]
     [isaac.agent.llm.auth.store :as auth-store]
     [isaac.agent.llm.http :as llm-http]
@@ -27,6 +28,29 @@
                 data (json/parse-string (fs/slurp fs* path) true)]
             (fs/spit fs* path (json/generate-string
                                  (assoc-in data [(keyword provider) :account-id] account)))))))))
+
+(defn held-report-is [provider table]
+  (quota/clear-cache!)
+  (let [provider (str/replace provider #"^\"|\"$" "")]
+  (quota/hold-report! provider
+                      {:provider provider :status :ok :checked-at (java.util.Date.)
+                       :windows (mapv (fn [row]
+                                        (let [values (zipmap (:headers table) row)]
+                                          {:id (keyword (get values "id"))
+                                           :used-percent (double (parse-double (get values "used-percent")))
+                                           :limited? (= "true" (get values "limited?"))
+                                           :resets-at (java.util.Date/from
+                                                        (java.time.Instant/parse (get values "resets-at")))}))
+                                      (:rows table))})
+  nil))
+
+(defn held-report-unknown [provider]
+  (quota/clear-cache!)
+  (quota/hold-report! (str/replace provider #"^\"|\"$" "")
+                      {:provider provider :status :unknown :checked-at (java.util.Date.) :windows []}))
+
+(defgiven "the quota report held for provider {string} is:" isaac.agent.quota-feature-steps/held-report-is)
+(defgiven "the quota report held for provider {string} is unknown" isaac.agent.quota-feature-steps/held-report-unknown)
 
 (defgiven "oauth logins exist:" isaac.agent.quota-feature-steps/oauth-logins-exist)
 

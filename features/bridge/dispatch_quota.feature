@@ -44,7 +44,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | name   | crew     |
       | harbor | cordelia |
 
-  @wip
   Scenario: a model whose provider has a limited window is not offered
     Given the quota report held for provider "rook" is:
       | id     | used-percent | limited? | resets-at            |
@@ -62,7 +61,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | level | event                      | session | model   | provider | window |
       | :info | :dispatch/candidate-dropped | harbor  | lantern | rook     | weekly |
 
-  @wip
   Scenario: a window at 95 percent used counts as out of quota
     Given the quota report held for provider "rook" is:
       | id     | used-percent | limited? | resets-at            |
@@ -79,7 +77,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | level | event                       | session | model   |
       | :info | :dispatch/candidate-dropped | harbor  | lantern |
 
-  @wip
   Scenario: a window under 95 percent used keeps the model
     Given the quota report held for provider "rook" is:
       | id     | used-percent | limited? | resets-at            |
@@ -96,7 +93,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | event                       |
       | :dispatch/candidate-dropped |
 
-  @wip
   Scenario: a window that has already reset no longer counts
     Given the quota report held for provider "rook" is:
       | id     | used-percent | limited? | resets-at            |
@@ -110,7 +106,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | key   | value        |
       | model | lantern-wire |
 
-  @wip
   Scenario: a provider with no held report, or an unknown one, keeps its models
     Given the quota report held for provider "rook" is unknown
     And the following model responses are queued:
@@ -122,7 +117,6 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | key   | value        |
       | model | lantern-wire |
 
-  @wip
   Scenario: when every candidate drops the turn runs on the crew's own model
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path                | value        |

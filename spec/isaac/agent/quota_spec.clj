@@ -1,6 +1,7 @@
 (ns isaac.agent.quota-spec
   (:require
     [isaac.agent.quota :as sut]
+    [isaac.agent.spec-helper :refer [await-condition]]
     [speclj.core :refer [describe it should=]]))
 
 (describe "provider subscription quota"
@@ -36,6 +37,41 @@
       (binding [sut/*now* (java.time.Instant/parse "2026-10-28T12:03:00Z")]
         (sut/report "ketch" {} meter)
         (should= 2 @calls))))
+
+  (it "holds the last report after meter freshness expires"
+    (sut/clear-cache!)
+    (binding [sut/*now* (java.time.Instant/parse "2026-12-13T12:00:00Z")]
+      (sut/report "rook" {} (fn [_] {:windows [{:id :weekly :used-percent 99.0 :label "weekly" :limited? false
+                                                   :resets-at (java.util.Date/from
+                                                                (java.time.Instant/parse "2026-12-15T12:00:00Z"))}]})))
+    (binding [sut/*now* (java.time.Instant/parse "2026-12-13T12:03:00Z")]
+      (should= 99.0 (get-in (sut/held-report "rook") [:windows 0 :used-percent]))))
+
+  (it "starts only one background refresh while a missing report is being fetched"
+    (sut/clear-cache!)
+    (let [calls (atom 0)
+          started (promise)
+          release (promise)]
+      (with-redefs [sut/reports (fn [_] (swap! calls inc) (deliver started true) @release)]
+        (sut/refresh-held! "rook")
+        (should= true (deref started 1000 false))
+        (sut/refresh-held! "rook")
+        (should= 1 @calls)
+        (deliver release true))))
+
+  (it "refreshes a ten-minute-old report but not a two-minute-old report"
+    (sut/clear-cache!)
+    (binding [sut/*now* (java.time.Instant/parse "2026-12-13T12:00:00Z")]
+      (sut/hold-report! "rook" {:status :ok :windows []}))
+    (let [calls (atom 0)]
+      (with-redefs [sut/reports (fn [_] (swap! calls inc))]
+        (binding [sut/*now* (java.time.Instant/parse "2026-12-13T12:03:00Z")]
+          (sut/refresh-held! "rook")
+          (should= 0 @calls))
+        (binding [sut/*now* (java.time.Instant/parse "2026-12-13T12:10:00Z")]
+          (sut/refresh-held! "rook")
+          (await-condition #(= 1 @calls))
+          (should= 1 @calls)))))
 
   (it "returns unknown when the meter throws"
     (sut/clear-cache!)

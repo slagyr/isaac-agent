@@ -6,6 +6,7 @@
     [isaac.agent.llm.auth.store :as auth-store]
     [isaac.agent.llm.http :as llm-http]
     [isaac.agent.llm.provider :as llm-provider]
+    [isaac.agent.quota :as quota]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
@@ -107,6 +108,29 @@
                   isaac.agent.llm.api.protocol/build-prompt (fn [& _] {})
                   isaac.agent.llm.api.protocol/chat (fn [& _] {:content "{\"target\":{\"model\":\"grand\"}}"})]
       (should= nil (:model-ref (route-with {}))))))
+
+(describe "quota-aware dispatch candidates"
+  (it "does not offer a provider with a stale, limited window or call its meter"
+    (quota/clear-cache!)
+    (binding [quota/*now* (java.time.Instant/parse "2026-12-13T12:00:00Z")]
+      (quota/hold-report! "rook" {:status :ok :windows [{:id :weekly :used-percent 99.0
+                                                          :resets-at (java.util.Date/from
+                                                                       (java.time.Instant/parse "2026-12-15T12:00:00Z"))}]}))
+    (let [cfg (assoc-in route-config [:models "scholar" :provider] "rook")]
+      (binding [quota/*now* (java.time.Instant/parse "2026-12-13T12:03:00Z")]
+        (with-redefs [quota/reports (fn [& _] (throw (Exception. "meter called")))]
+          (should= ["sprint"] (#'sut/available-candidates {:config cfg :session-key "harbor"}
+                                                       ["scholar" "sprint"]))))))
+  (it "falls back to the crew model when quota removes all candidates"
+    (quota/clear-cache!)
+    (quota/hold-report! "rook" {:status :ok :windows [{:id :weekly :limited? true
+                                                        :resets-at (java.util.Date/from
+                                                                     (.plusSeconds (java.time.Instant/now) 3600))}]})
+    (with-redefs [api/chat (fn [& _] (throw (Exception. "dispatcher called")))]
+      (let [cfg (-> route-config
+                    (assoc-in [:models "scholar" :provider] "rook")
+                    (assoc-in [:crew "cordelia" :dispatch :candidates] ["scholar"]))]
+        (should= nil (:model-ref (route-with {:config cfg})))))))
 
 (describe "slash commands bypass dispatch"
   (redefs-around [llm-provider/make-provider (fn [name cfg] (responses/make name cfg))])

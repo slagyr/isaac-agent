@@ -8,6 +8,7 @@
     [isaac.agent.drive.request :as turn-request]
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.http :as llm-http]
+    [isaac.agent.quota :as quota]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.session.transcript :as transcript]
     [isaac.foundation.config.loader :as loader]
@@ -197,6 +198,33 @@
            :else [])
          sort vec)))
 
+(defn- provider-id [cfg model-id]
+  (id (or (get-in cfg [:models model-id :provider])
+          (get-in cfg [:models (keyword model-id) :provider]))))
+
+(defn- limited-window [report]
+  (when (= :ok (:status report))
+    (some (fn [{:keys [limited? used-percent resets-at] :as window}]
+            (when (and resets-at
+                       (.isAfter (.toInstant ^java.util.Date resets-at) (quota/current-time))
+                       (or limited? (and (number? used-percent) (>= used-percent 95))))
+              window))
+          (:windows report))))
+
+(defn- available-candidates [request candidates]
+  (filterv (fn [model-id]
+             (if-let [provider (provider-id (:config request) model-id)]
+               (let [report (quota/held-report provider)
+                     window (limited-window report)]
+                 (quota/refresh-held! provider)
+                 (if window
+                   (do (log/info :dispatch/candidate-dropped :session (:session-key request)
+                                 :model model-id :provider provider :window (:id window))
+                       false)
+                   true))
+               true))
+           candidates))
+
 (defn- router-spec [cfg alias]
   (or (get-in cfg [:models alias :dispatch])
       (get-in cfg [:models (keyword alias) :dispatch])))
@@ -212,7 +240,7 @@
               resolved-dispatcher (resolve-router request dispatcher path false)]
           (if (:fallback resolved-dispatcher)
             resolved-dispatcher
-            (let [candidates (resolve-candidates cfg (:candidates dispatch))
+            (let [candidates (available-candidates request (resolve-candidates cfg (:candidates dispatch)))
                   answer (select-model request (assoc dispatch :ack (and ack? (:ack dispatch)))
                                        candidates (:model resolved-dispatcher))]
               (if (or (:fallback answer) (:error answer))
@@ -269,12 +297,13 @@
                       (:model session) (get-in cfg [:crew crew :model])
                       (get-in cfg [:defaults :crew :model])))
         dispatch (get-in cfg [:crew crew :dispatch])
-        candidates (resolve-candidates cfg (:candidates dispatch))
+        candidates (when (and dispatch (not (str/starts-with? (or (:input request) "") "/")))
+                     (available-candidates request (resolve-candidates cfg (:candidates dispatch))))
         key (:session-key request)]
     (if (and (router-spec cfg alias) (not (str/starts-with? (or (:input request) "") "/")))
       (route-router (assoc request :crew crew) alias)
       (if-not (and (or (seq candidates) (:ack dispatch)) (not (str/starts-with? (or (:input request) "") "/")))
-      (do (when (and (map? (:candidates dispatch)) (empty? candidates))
+      (do (when (and (:candidates dispatch) (empty? candidates))
             (log/warn :dispatch/skipped :session key :reason :no-candidates))
           request)
       (cond
