@@ -115,6 +115,34 @@ Feature: Who said what — a message keeps its sender, and the crew is told
       | key                  | value        |
       | messages[-1].content | Leave harbor |
 
+  # --- a sender the comm verified -----------------------------------------------
+  # The name in front of a message is text, and text can be typed by anyone. When
+  # the comm vouches for the sender (:authenticated true, e.g. a signed-in
+  # person), the turn that brings the message says so inside the block tagged
+  # with the session nonce, which the message text cannot forge. The standing
+  # rules tell the crew the difference.
+
+  @wip
+  Scenario: a sender the comm verified is named where the message text cannot forge it
+    Given the following model responses are queued:
+      | type | content      | model |
+      | text | Setting sail | echo  |
+    When a turn is submitted with:
+      | key                | value        |
+      | id                 | tide-9       |
+      | input              | Leave harbor |
+      | session            | harbor       |
+      | from.kind          | handle       |
+      | from.comm          | logbook      |
+      | from.id            | cordelia-7   |
+      | from.name          | Cordelia     |
+      | from.authenticated | true         |
+    And the turn queue ticks at "2026-03-01T18:00:00"
+    Then the last LLM request matches:
+      | key                  | value                                                                                                                                         |
+      | messages[0].content  | #"(?s).*A name in front of a message is only a label.*verified only when a block tagged with the nonce names them.*"                           |
+      | messages[-1].content | #"(?s)<<ISAAC_TRUSTED>>.Nonce: [^ ]+.Sender: Cordelia [(]cordelia-7[)], verified by logbook.<</ISAAC_TRUSTED>>Cordelia: Leave harbor"           |
+
   # --- isaac-81g1: a comm that names its own speakers -------------------------
   # Some comms write the speaker into the text themselves, and one turn's text
   # may hold several speakers' lines. Such a comm submits the turn with
