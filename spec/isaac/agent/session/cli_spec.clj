@@ -1,6 +1,8 @@
 (ns isaac.agent.session.cli-spec
   (:require
     [cheshire.core :as json]
+    [clojure.java.io :as io]
+    [clojure.string :as str]
     [isaac.foundation.fs :as fs]
     [isaac.agent.session.cli :as sut]
     [isaac.agent.bridge.cancellation :as cancellation]
@@ -31,6 +33,18 @@
     (let [output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args []})))]
       (should-not-contain "joe" output)
       (should-not-contain "SESSION" output)))
+
+  (it "keeps session-file reads and session-directory scans inside the store boundary"
+    (let [root (io/file "src/isaac/agent")
+          callers (->> (file-seq root)
+                       (filter #(.isFile %))
+                       (filter #(str/ends-with? (.getName %) ".clj"))
+                       (remove #(str/includes? (.getPath %) "/session/store/"))
+                       (remove #(= "migrate.clj" (.getName %)))
+                       (filter #(re-find #"(?:/session\.edn|session-edn-path|scan-session-dirs|children\*[^\n]*sessions-dir)"
+                                         (str/replace (slurp %) #"(?m)^\s*;.*$" "")))
+                       (map #(.getPath %)) vec)]
+      (should= [] callers)))
 
   (it "repairs a missing index from disk on request"
     (let [fs* (nexus/get :fs)

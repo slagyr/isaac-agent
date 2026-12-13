@@ -421,6 +421,28 @@ Feature: Sessions Command
       | key       | value |
       | cancelled | true  |
 
+  Scenario: repair-index restores listing metadata from old session files
+    Given the session store uses the file implementation
+    And the isaac file "sessions/main/legacy/session.edn" exists with:
+      """
+      {:id "legacy" :name "legacy" :crew "main" :title "Beacon watch" :origin {:kind :discord} :created-at "2026-06-27T17:49:00"}
+      """
+    And the isaac file "sessions/main/legacy/current.ednl" exists with:
+      """
+      {:type "message" :message {:role "user" :content "First light\nSecond line"}}
+      """
+    And the isaac file "sessions/index.edn" exists with:
+      """
+      {"legacy" {:id "legacy" :crew "main"}}
+      """
+    When isaac is run with "sessions repair-index"
+    Then the exit code is 0
+    And the isaac file "sessions/index.edn" EDN contains:
+      | path                 | value          |
+      | legacy.title         | Beacon watch   |
+      | legacy.origin.kind   | :discord       |
+      | legacy.preview       | First light    |
+
   Scenario: sessions list and show name a blocked session's reason (isaac-htix)
     A blocked session takes no turns until its :block is cleared, and
     finding one used to mean grepping session.edn files. The list grows a
