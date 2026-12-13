@@ -35,10 +35,7 @@
       (c/mkdirs*! fs* (c/session-dir root crew id))
       (c/atomic-spit! fs* (c/session-edn-path root crew id)
                       (c/write-edn (dissoc entry :session-file :effective-history-offset)))
-      (c/upsert-index-row! fs* root id {:crew           crew
-                                        
-                                        :updated-at     (:updated-at entry)
-                                        :id             id})
+      (c/upsert-index-row! fs* root id (c/listing-row entry))
       (when transcript
         (c/write-transcript! root crew id transcript fs*)))))
 
@@ -240,15 +237,15 @@
               (persist-entry! root renamed nil)
               (c/write-index! fs* root (-> (c/read-index fs* root)
                                            (dissoc old-id)
-                                           (assoc new-id {:crew           crew
-                                                          
-                                                          :updated-at     (:updated-at renamed)
-                                                          :id             new-id})))))
+                                           (assoc new-id (c/listing-row renamed))))))
           renamed))))
 
   (list-sessions [_]
     (hydrate-all! root state)
     (->> (vals (:sessions @state)) (sort-by :id) vec))
+
+  (query-sessions [_ opts]
+    (c/query-sessions (fn [_ _] (into {} (map (juxt :id identity) (vals (:sessions @state))))) root opts nil))
 
   (list-sessions-by-agent [_ agent]
     (hydrate-all! root state)
@@ -327,10 +324,10 @@
         (append-transcript-line! root id entry)
         (when-let [sess (get-in @state [:sessions id])]
           (c/upsert-index-row! (fs/instance) root id
-                               {:crew           (:crew sess)
-                                
-                                :updated-at     now
-                                :id             id})))
+                               (cond-> (c/listing-row sess)
+                                 (and (= "user" (:role normalized-msg))
+                                      (nil? (get-in (c/read-index (fs/instance) root) [id :preview])))
+                                 (assoc :preview (c/preview-text entry))))))
       entry))
 
   (append-ack! [_ name {:keys [text model]}]

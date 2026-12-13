@@ -14,7 +14,9 @@
   (open-session! [this name opts])
   (delete-session! [this name])
   (rename-session! [this old-name new-name])
+  ;; Listings and queries are index-backed; never open individual session files or transcripts.
   (list-sessions [this])
+  (query-sessions [this opts])
   (list-sessions-by-agent [this agent])
   (most-recent-session [this])
   (get-session [this name])

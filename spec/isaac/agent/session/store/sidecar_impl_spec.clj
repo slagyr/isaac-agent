@@ -91,6 +91,40 @@
         (finally
           (config/dangerously-install-config! nil "spec")))))
 
+  (it "lists indexed sessions without opening individual sidecars"
+    (let [fs* (nexus/get :fs)
+          reads (atom [])]
+      (c/write-index! fs* test-dir
+                      (into {} (map (fn [n] [(str "indexed-" n)
+                                           {:id (str "indexed-" n) :crew "main" :name (str "Indexed " n)
+                                            :title nil :parent nil :tags #{} :origin {:kind :lido}
+                                            :created-at "2026-01-01T00:00:00" :updated-at "2026-01-01T00:00:00"}])
+                                    (range 3001))))
+      (let [slurp fs/slurp
+            started (System/nanoTime)]
+        (with-redefs [fs/slurp (fn [f path] (swap! reads conj path) (slurp f path))]
+          (should= 3001 (count (store/list-sessions (s)))))
+        (should (empty? (filter #(str/ends-with? % "/session.edn") @reads)))
+        (when-not (System/getProperty "babashka.version")
+          (should (< (/ (- (System/nanoTime) started) 1e6) 200.0))))))
+
+  (it "keeps listing fields current through title, tags, crew and first message"
+    (let [session-store (s)
+          fs* (nexus/get :fs)]
+      (store/open-session! session-store "beacon" {:crew "main" :origin {:kind :lido}})
+      (store/update-session! session-store "beacon" {:title "Night watch" :tags #{:watch} :crew "cordelia"})
+      (store/append-message! session-store "beacon" {:role "assistant" :content "Not the preview"})
+      (store/append-message! session-store "beacon" {:role "user" :content "  Check the light\nsecond line"})
+      (store/append-message! session-store "beacon" {:role "user" :content "Different text"})
+      (should= {:title "Night watch" :tags #{:watch} :crew "cordelia"
+                :origin {:kind :lido} :preview "Check the light"}
+               (select-keys (get (c/read-index fs* test-dir) "beacon")
+                            [:title :tags :crew :origin :preview]))
+      (should= 1 (:count (store/query-sessions session-store {:crew "cordelia" :origin-kind :lido
+                                                               :search "light" :limit 1})))
+      (store/delete-session! session-store "beacon")
+      (should-be-nil (get (c/read-index fs* test-dir) "beacon"))))
+
   ;; region ----- create-session! -----
 
   (describe "create-session!"
@@ -234,7 +268,7 @@
             (fs/mkdirs fs* (c/session-dir root "main" id))
             (fs/spit fs* (c/session-edn-path root "main" id)
                      (c/write-edn (assoc row :id id :key id :name id))))
-          (fs/spit fs* path (c/write-edn (into {} (map (fn [id] [id {:crew "main"}]) ids))))
+          (fs/spit fs* path (c/write-edn (into {} (map (fn [id] [id (assoc (c/listing-row row) :id id :key id :name id)]) ids))))
           (let [start (System/nanoTime)]
             (with-redefs [fs/slurp (fn [f p]
                                     (when (= path p) (swap! reads inc))

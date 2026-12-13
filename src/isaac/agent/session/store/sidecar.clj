@@ -64,12 +64,10 @@
         path        (str dir "/session.edn")]
     (c/atomic-spit! fs path
                     (c/write-edn (dissoc entry :session-file :effective-history-offset)))
-    (c/upsert-index-row! fs root id {:crew           crew
-                                     
-                                     :updated-at     (:updated-at entry)})))
+    (c/upsert-index-row! fs root id (assoc (c/listing-row entry) :crew crew))))
 
 (defn- read-session-store [root fs]
-  (read-sidecar-store root fs))
+  (c/read-full-sidecar-store with-session-defaults root fs))
 
 (defn- update-sidecar-entry! [root identifier updater fs]
   (when-let [current (c/read-session-entry-for with-session-defaults root identifier fs)]
@@ -152,11 +150,13 @@
   (rename-session! [this old-name new-name]
     (rename-session! this root old-name new-name fs))
   (list-sessions [_]
-    (c/list-sessions read-session-store root nil fs))
+    (c/list-sessions read-sidecar-store root nil fs))
+  (query-sessions [_ opts]
+    (c/query-sessions read-sidecar-store root opts fs))
   (list-sessions-by-agent [_ agent]
-    (c/list-sessions read-session-store root agent fs))
+    (c/list-sessions read-sidecar-store root agent fs))
   (most-recent-session [_]
-    (c/most-recent-session read-session-store root nil fs))
+    (c/most-recent-session read-sidecar-store root nil fs))
   (get-session [_ name]
     (get-session root name fs))
   (get-transcript [_ name]
@@ -213,8 +213,8 @@
   (default-session [_ crew _opts]
     (let [crew-id (when crew (if (keyword? crew) (name crew) (str crew)))
           recent  (or (when crew-id
-                        (c/most-recent-session read-session-store root crew-id fs))
-                      (c/most-recent-session read-session-store root nil fs))]
+                        (c/most-recent-session read-sidecar-store root crew-id fs))
+                      (c/most-recent-session read-sidecar-store root nil fs))]
       (:id recent)))
   (repair-transcript! [_ session-id]
     (boolean (c/repair-torn-transcript!* root (c/session-id session-id) fs)))

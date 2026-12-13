@@ -595,6 +595,23 @@
         {}
         (or (children* fs dir) [])))))
 
+(def listing-fields [:id :crew :updated-at :created-at :name :title :parent :origin :tags :preview])
+
+(defn listing-row [entry]
+  (select-keys entry (concat listing-fields [:key :sessionId :nonce :cwd :channel :chat-type
+                                             :session-policy :history-retention :compaction-count
+                                             :segment :input-tokens :turn-input-tokens :last-input-tokens
+                                             :last-output-tokens :output-tokens :total-tokens :cache-read :cache-write])))
+
+(defn preview-text [entry]
+  (when (and (= "message" (:type entry)) (= "user" (get-in entry [:message :role])))
+    (some-> (transcript/content->text (get-in entry [:message :content]))
+            str/split-lines first
+            (str/replace #"[\uFFFC\p{Cf}\p{Cc}]" "") str/trim not-empty
+            (#(subs % 0 (min 120 (count %)))))))
+
+(declare read-chronicle)
+
 (defn repair-index!
   "Rebuild the derived index from a requested full disk scan."
   [fs root]
@@ -602,7 +619,11 @@
         current (read-index fs root)
         rebuilt (reduce-kv (fn [m id loc]
                              (assoc m id (merge (select-keys (get current id) [:updated-at])
-                                                (select-keys loc [:crew :updated-at :id]))))
+                                                (listing-row loc)
+                                                (when-let [preview (or (:preview (get current id))
+                                                                       (some->> (read-chronicle root id fs)
+                                                                                (some preview-text)))]
+                                                  {:preview preview}))))
                            {}
                            scanned)]
     (write-index! fs root rebuilt)
@@ -1013,23 +1034,44 @@
         (second (read-session-entry-at with-session-defaults-fn root id path fs))
         (do (assert-migrated! root id fs) nil)))))
 
+(defonce ^:private backfilled-indexes (atom #{}))
+
+(defn index-listing-defaults [row]
+  (let [id (:id row)]
+    (-> row
+        (assoc :key (or (:key row) id) :name (or (:name row) id))
+        (update :tags session-store/tags->set)
+        (update :updated-at #(or % (:created-at row)))
+        (update :compaction-count #(or % 0))
+        (update :segment #(or % 0))
+        (update :input-tokens #(or % 0))
+        (update :turn-input-tokens #(or % 0))
+        (update :last-input-tokens #(or % 0))
+        (update :last-output-tokens #(or % 0))
+        (update :output-tokens #(or % 0))
+        (update :total-tokens #(or % 0)))))
+
 (defn read-sidecar-store [with-session-defaults-fn root fs]
-  (let [indexed (read-index fs root)
-        flat    (let [dir (sessions-dir root)]
-                  (->> (or (children* fs dir) [])
-                       (remove reserved-name?)
-                       (filter #(exists?* fs (session-edn-path root %)))
-                       (map (fn [id] [id {:id id :dir (session-dir root id)}]))))
-        all     (merge (into {} flat)
-                       (into {} (keep (fn [[id {:keys [crew] :as row}]]
-                                        (when crew [id (assoc row :dir (session-dir root crew id))]))
-                                      indexed)))]
-    (->> all
-         (keep (fn [[id loc]]
-                 (let [path (str (:dir loc) "/session.edn")]
-                   (when (exists?* fs path)
-                     (read-session-entry-at with-session-defaults-fn root id path fs)))))
-         (into {}))))
+  (let [index (read-index fs root)
+        key [fs root]]
+    (when (and (not (contains? @backfilled-indexes key))
+               (some (fn [[_ row]] (not (every? #(contains? row %) (remove #{:preview} listing-fields)))) index))
+      (locking backfilled-indexes
+        (when-not (contains? @backfilled-indexes key)
+          (swap! backfilled-indexes conj key)
+          (log/info :session/index-backfilled :count (count index))
+          (repair-index! fs root))))
+    (into {} (map (fn [[id row]] [id (index-listing-defaults (assoc row :id id))])
+                  (read-index fs root)))))
+
+(defn read-full-sidecar-store [with-session-defaults-fn root fs]
+  (into {} (keep (fn [[id row]]
+                   (let [loc (resolve-session-loc root id fs)]
+                     (when loc
+                       (let [path (str (:dir loc) "/session.edn")]
+                         (when (exists?* fs path)
+                           (read-session-entry-at with-session-defaults-fn root id path fs))))))
+                 (read-index fs root))))
 
 (defn normalize-index-store [with-session-defaults-fn raw]
   (if (map? raw)
@@ -1265,6 +1307,21 @@
       (->> sessions (filter #(= crew-id (:crew %))) vec)
       sessions)))
 
+(defn query-sessions [read-store-fn root {:keys [crew origin-kind parent exclude-subagents? limit search]} fs]
+  (let [q (some-> search str/lower-case)
+        matches (->> (vals (read-store-fn root fs))
+                     (filter #(or (nil? crew) (= (name crew) (some-> (:crew %) name))))
+                     (filter #(or (nil? origin-kind) (= (name origin-kind) (some-> (get-in % [:origin :kind]) name))))
+                     (filter #(or (nil? parent) (= parent (:parent %))))
+                     (remove #(and exclude-subagents? (= "subagent" (some-> (get-in % [:origin :kind]) name))))
+                     (filter #(or (nil? q) (some (fn [v] (str/includes? (str/lower-case (str v)) q))
+                                                  ((juxt :id :title :crew :preview) %))))
+                     (sort-by (juxt :updated-at :id) #(compare %2 %1))
+                     vec)]
+    {:sessions (if limit (vec (take limit matches)) matches)
+     :count (count matches)
+     :more (boolean (and limit (> (count matches) limit)))}))
+
 (defn most-recent-session [read-store-fn root crew-id fs]
   (->> (list-sessions read-store-fn root crew-id fs)
        (sort-by #(or (:updated-at %) ""))
@@ -1372,6 +1429,9 @@
                           :cwd       (:cwd message)
                           :tokens    (:tokens normalized-msg)}]
     (append-entry! root id transcript-entry fs)
+    (when-let [preview (preview-text transcript-entry)]
+      (when-not (:preview (get (read-index fs root) id))
+        (upsert-index-row! fs root id {:preview preview})))
     (update-entry-fn root identifier
                      (fn [e]
                        (cond-> (assoc e :updated-at now)
