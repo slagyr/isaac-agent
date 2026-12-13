@@ -993,6 +993,14 @@
                                        (str "new message from " (or (get-in record [:from :id]) "person")))
                                      "\n" (:input record))}) absorbed)))))
 
+(defn- turn-guidance [ctx]
+  (let [servers (:unavailable-tool-servers ctx)
+        guidance (get-in ctx [:charge :guidance])]
+    (when (or (seq guidance) (seq servers))
+      (str/join "\n" (concat (when (seq guidance) [guidance])
+                              (map #(str "Tool server " % " is unavailable this turn; its tools are not offered.")
+                                   servers))))))
+
 (defn- execute-llm-turn!
   "Build the chat request, drive the tool-loop, and persist the final
    assistant response. Tool pairs are written mid-loop by record-tool-call!.
@@ -1028,10 +1036,10 @@
                                                  :sections        (:sections ctx)
                                                  :crew            crew
                                                  :effort          effort
-                                                 :guidance        guidance
+                                                 :guidance        (turn-guidance ctx)
                                                  :model           model
                                                  :nonce           nonce
-                                                 :origin          origin
+                                                 :origin          (when (seq guidance) origin)
                                                  :from            (:from charge)
                                                  :preamble        preamble
                                                  :rules-text      rules-text
@@ -1240,10 +1248,10 @@
                                                           :sections        (:sections ctx)
                                                           :crew            crew
                                                           :effort          effort
-                                                          :guidance        guidance
+                                                          :guidance        (turn-guidance ctx)
                                                           :model           (:model link)
                                                           :nonce           nonce
-                                                          :origin          origin
+                                                          :origin          (when (seq guidance) origin)
                                                           :from            (:from charge)
                                                           :rules-text      rules-text
                                                           :session-name    session-key
@@ -1434,7 +1442,7 @@
                                                                      :provider        provider
                                                                      :comm            (or comm null-comm/channel)
                                                                      :input           input
-                                                                     :guidance        guidance
+                                                                     :guidance        (turn-guidance ctx)
                                                                      :nonce           nonce
                                                                      :origin          origin
                                                                      :preamble        preamble
@@ -1524,10 +1532,14 @@
         charge      (cond-> charge ack-user-written (assoc :ack-user-written ack-user-written))
         ctx         (assoc (turn-request/build-turn charge) :dispatch-ack-control ack-control)
         ch          (or (:comm charge) null-comm/channel)
+        unavailable (:unavailable-tool-servers ctx)
+        _           (when (seq unavailable)
+                      (log/warn :turn/tool-servers-unavailable :session session-key :servers unavailable))
         observers   (observer/for-turn (:observers charge))
         finish!     (fn [body-result]
                       (let [result (-> body-result
                                        (assoc :model (or (:model-id body-result) (:model-id charge) (:model charge)))
+                                       (cond-> (seq unavailable) (assoc :unavailable-tool-servers unavailable))
                                        (cond-> (:dispatch-result charge)
                                          (assoc :dispatch (:dispatch-result charge)))
                                        (dissoc :model-id))]

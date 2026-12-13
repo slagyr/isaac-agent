@@ -67,6 +67,14 @@
       (should (str/includes? (:content (first pending)) "crashy"))
       (should (str/includes? (:content (first pending)) "wire format mismatch"))))
 
+  (it "throttles module attention per key and reposts the swallowed count after an hour"
+    (sut/maybe-notify! notify-cfg :cron/lens "Lens is down" 0)
+    (sut/maybe-notify! notify-cfg :cron/lens "Lens is down" 1)
+    (sut/maybe-notify! notify-cfg :cron/other "Other server is down" 1)
+    (sut/maybe-notify! notify-cfg :cron/lens "Lens is down" hour-ms)
+    (should= #{"Lens is down" "Other server is down" "Lens is down (1 more notice swallowed)"}
+             (set (map :content (queue/list-pending)))))
+
   (context "broken-provider attention"
 
     (it "posts provider, model, session and the provider message"

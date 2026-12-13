@@ -19,7 +19,6 @@ Feature: Tool servers that are down — the crew is told
       | name   |
       | harbor |
 
-  @wip
   Scenario: a turn is told when a tool server it may use is down
     Given the tool server "lens" is unavailable
     And the crew "main" allows tools: "lens/*"

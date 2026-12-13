@@ -20,6 +20,7 @@
     [isaac.agent.drive.turn-compaction :as turn-compaction]
     [isaac.foundation.fs :as fs]
     [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.llm.api.grover :as grover]
     [isaac.agent.llm.prompt.builder :as prompt]
     [isaac.agent.session.compaction :as compaction]
     [isaac.agent.llm.tool-loop :as tool-loop]
@@ -1618,6 +1619,38 @@
           (sut/run-turn! charge))
         (should-not-be-nil @captured)
         (should= "test-model" (:model @captured))))
+
+    (it "reports a down server only in this turn's request and result, not history or a recovered turn"
+      (helper/create-session! test-dir "lens-test" {:crew "main"})
+      (let [provider (grover/make "grover" {})
+            charge   {:charge/type :charge :session-key "lens-test" :input "first"
+                      :root test-dir :session-store (store/registered-store)
+                      :comm null-comm/channel :crew "main" :model "test-model"
+                      :provider provider :soul "You are Isaac." :nonce "N0NCE-test"
+                      :context-window 4096}
+            down?    (atom true)
+            requests (atom [])]
+        (with-redefs [turn-request/build-turn (fn [c]
+                                                (cond-> (base-execution-ctx provider c)
+                                                  @down? (assoc :unavailable-tool-servers ["lens"])))
+                      tool-loop/run (fn [_ _ req _ _]
+                                      (swap! requests conj req)
+                                      {:message {:role "assistant" :content "ready"}
+                                       :model "test-model" :usage {} :tool-calls []})]
+          (log/capture-logs
+            (let [first-result (sut/run-turn! charge)]
+              (should= ["lens"] (:unavailable-tool-servers first-result))
+              (should= ["lens"] (:servers (first (filter #(= :turn/tool-servers-unavailable (:event %))
+                                                        @log/captured-logs))))
+              (should (str/includes? (pr-str (:messages (first @requests)))
+                                     "Tool server lens is unavailable this turn"))
+              (should-not (str/includes? (pr-str (helper/get-transcript test-dir "lens-test"))
+                                         "Tool server lens is unavailable this turn")))
+            (reset! down? false)
+            (let [second-result (sut/run-turn! (assoc charge :input "second"))]
+              (should-not (contains? second-result :unavailable-tool-servers))
+              (should-not (str/includes? (pr-str (:messages (second @requests)))
+                                         "Tool server lens is unavailable this turn")))))))
 
     (it "does not bulk-register built-in tools on each turn"
       (helper/create-session! test-dir "no-reregister" {:crew "main"})

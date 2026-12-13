@@ -1,5 +1,6 @@
 (ns isaac.agent.drive.tools-config
   (:require
+    [clojure.string :as str]
     [isaac.agent.config.defaults :as defaults]
     [isaac.agent.llm.tool-loop :as tool-loop]
     [isaac.agent.tool.names :as names]
@@ -107,6 +108,25 @@
                           (not (names/covers? deny "recall__search")))]
       (cond-> allowed
         recall-ok? (into #{"recall__search" "recall__scene"})))))
+
+(defn allowed-unavailable-namespaces
+  "Keep down namespaces with at least one tool permitted by the policy cascade.
+   Use policy-declared exact names as candidates even if the provider is down."
+  [namespaces crew-members crew-id config]
+  (let [global-tools (defaults/tools config)
+        crew-tools   (get-in crew-members [crew-id :tools])
+        candidates   (concat (declared-wire-names global-tools)
+                             (declared-wire-names crew-tools)
+                             (map :name (tool-registry/all-tools)))]
+    (->> namespaces
+         (filter (fn [ns-str]
+                   (let [ns-candidates (concat [(str ns-str "__probe")]
+                                               (filter #(str/starts-with? % (str ns-str "__"))
+                                                       candidates))]
+                     (some #(and (names/cascade-allowed? global-tools crew-tools %)
+                                 (not (names/covers? (:deny crew-tools) %)))
+                           ns-candidates))))
+         distinct sort vec)))
 
 (defn active-tools [_p allowed-tools module-index]
   (not-empty (if module-index

@@ -81,6 +81,26 @@
         :when ensure!]
     [provider-id ensure!]))
 
+(defn unavailable-namespaces
+  "Ask contributed providers which configured tool namespaces are unusable now.
+   A failing provider cannot prevent the remaining providers from reporting."
+  [module-index]
+  (->> (for [[_ entry] module-index
+             [provider-id {:keys [unavailable]}] (get-in entry [:manifest :isaac.agent/tool-providers])
+             :when unavailable
+             ns-str (try
+                      (let [report (some-> unavailable requiring-resolve var-get)]
+                        (or (when report (report)) []))
+                      (catch Throwable e
+                        (log/error :tool/provider-failed
+                                   (merge {:provider provider-id} (throwable/log-fields e)))
+                        []))]
+         ns-str)
+       (filter string?)
+       distinct
+       sort
+       vec))
+
 (defn- token-namespace [token]
   (some-> (names/config-token token) namespace))
 

@@ -812,6 +812,12 @@
   (when-not (str/blank? (or value ""))
     (persist-config-entry! path value)))
 
+(defn unavailable-tool-server [name]
+  (g/update! :unavailable-test-servers (fnil conj #{}) name))
+
+(defn test-unavailable-tool-servers []
+  (vec (g/get :unavailable-test-servers)))
+
 (defn crew-tool-allow [crew-id tools-str]
   (with-feature-fs
     (fn []
@@ -1360,7 +1366,10 @@
    (grover/clear-provider-requests!)
    (isaac.agent.llm.http/clear-outbound-requests!)
    (drive-dispatch/clear-last-request!)
-   (let [cfg           (normalize-feature-config (loaded-config))
+   (let [cfg           (cond-> (normalize-feature-config (loaded-config))
+                         (seq (g/get :unavailable-test-servers))
+                         (assoc-in [:module-index :isaac.tool.test-unavailable :manifest :isaac.agent/tool-providers]
+                                   {:test-unavailable {:unavailable 'isaac.agent.session.session-steps/test-unavailable-tool-servers}}))
          _             (config/dangerously-install-config! cfg "spec")
          _             (commit-feature-config!)
          agent-cfg     (current-agent-config)
@@ -2368,6 +2377,9 @@
    crew member's :tools.allow to the names. Tools not already registered
    get a no-op handler. Table columns: name, description, parameters
    (JSON). Applies to ALL crew in the :crew atom, not just one.")
+
+(defgiven "the tool server {name:string} is unavailable" isaac.agent.session.session-steps/unavailable-tool-server
+  "Registers a scenario-local test tool provider reporting this namespace unavailable.")
 
 (defgiven "the crew {crew-id:string} allows tools: {tools:string}" isaac.agent.session.session-steps/crew-tool-allow
   "Patches :tools.allow on an existing crew config. Comma-separated tool

@@ -10,6 +10,7 @@
 
 (defonce ^:private last-session-notified* (atom {}))
 (defonce ^:private last-provider-notified* (atom {}))
+(defonce ^:private last-module-notified* (atom {}))
 (defonce ^:private last-observer-notified* (atom {}))
 
 (defn clear-throttle!
@@ -17,6 +18,7 @@
   []
   (reset! last-session-notified* {})
   (reset! last-provider-notified* {})
+  (reset! last-module-notified* {})
   (reset! last-observer-notified* {}))
 
 (def ^:private content-cap 1000)
@@ -174,6 +176,25 @@
          (log/info :attention/provider-throttled
                    :provider provider
                    :suppressed next-suppressed))))))
+
+(defn maybe-notify!
+  "Post module-supplied attention at most once per throttle key per hour.
+   The next post reports how many notices were suppressed. Returns true if posted."
+  ([cfg throttle-key content] (maybe-notify! cfg throttle-key content nil))
+  ([cfg throttle-key content now-ms]
+   (let [now        (clock-ms now-ms)
+         state      (get @last-module-notified* throttle-key)
+         suppressed (:suppressed state 0)]
+     (if (or (nil? (:at state)) (>= (- now (:at state)) provider-throttle-ms))
+       (do
+         (enqueue-attention! cfg (str content (when (pos? suppressed)
+                                                (str " (" suppressed " more "
+                                                     (if (= 1 suppressed) "notice" "notices") " swallowed)"))))
+         (swap! last-module-notified* assoc throttle-key {:at now :suppressed 0})
+         true)
+       (do
+         (swap! last-module-notified* update-in [throttle-key :suppressed] (fnil inc 0))
+         false)))))
 
 (defn maybe-notify-session-observer-failed! [cfg session-id observer]
   (let [key [session-id observer]]

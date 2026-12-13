@@ -78,3 +78,18 @@
   (it "a glob allow without a module index offers nothing"
     (nexus/-with-nexus {:tool-registry (atom {})}
       (should= #{} (#'sut/allowed-tool-names {"main" {:tools {:allow [:lens/*]}}} "main" {})))))
+
+(describe "unavailable tool server policy"
+  (it "reports lens when global all allows it"
+    (should= ["lens"] (sut/allowed-unavailable-namespaces ["lens"] {"main" {}} "main" {:defaults {:crew {:tools {:allow :all}}}})))
+  (it "does not report lens when the crew does not allow it"
+    (should= [] (sut/allowed-unavailable-namespaces ["lens"] {"main" {}} "main" {})))
+  (it "honors a namespace deny even with a global all grant"
+    (should= [] (sut/allowed-unavailable-namespaces ["lens"] {"main" {:tools {:deny [:lens/*]}}} "main"
+                                                 {:defaults {:crew {:tools {:allow :all}}}})))
+  (it "reports lens for an exact tool grant"
+    (should= ["lens"] (sut/allowed-unavailable-namespaces ["lens"]
+                              {"main" {:tools {:allow [:lens/read]}}} "main" {})))
+  (it "reports namespaces in sorted order when the crew grants their globs"
+    (should= ["alpha" "lens"]
+             (sut/allowed-unavailable-namespaces ["lens" "alpha"] {"main" {:tools {:allow [:lens/* :alpha/*]}}} "main" {}))))

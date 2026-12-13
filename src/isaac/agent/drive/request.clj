@@ -2,6 +2,7 @@
   (:require
     [c3kit.apron.schema :as schema]
     [isaac.agent.drive.tools-config :as tools-config]
+    [isaac.agent.tool.registry :as tool-registry]
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.provider :as llm-provider]
     [isaac.agent.session.store.spi :as store]
@@ -60,6 +61,7 @@
             :session-store   {:type :ignore :description "Session store backing this turn (derived from charge or root)"}
             :root            {:type :string :description "Isaac state directory"}
             :effort          {:type :long :description "Per-turn effort budget, nil when model disallows effort"}
+            :unavailable-tool-servers {:type :ignore :description "Down namespaces visible to this crew this turn"}
             :allowed-tools   {:type :ignore :description "Set of tool keywords allowed for this turn's crew"}
             :boot-files      {:type :ignore :description "Boot-file contents read from the discovered project root"}
             :rules-text      {:type :ignore :description "Always-on prepared rule bodies read from global/project roots"}
@@ -90,6 +92,9 @@
         allowed-tools    (tools-config/merge-allowed-tools (tools-config/allowed-tool-names crew-members crew (:config charge))
                                               (concat (mapcat :tools sections) recall-tools))
         allowed-tools    (if (:parent session) (apply disj allowed-tools ["subagent__spawn" "subagent__list" "subagent__cancel"]) allowed-tools)
+        unavailable      (tools-config/allowed-unavailable-namespaces
+                           (tool-registry/unavailable-namespaces (:module-index charge))
+                           crew-members crew (:config charge))
         boot-files       (:text (first (filter #(= :boot-files (:id %)) sections)))
         rules-text       (:text (first (filter #(= :rules (:id %)) sections)))
         augmented        (augment-provider root provider session-key context-window
@@ -115,6 +120,7 @@
                       :effort          (when (allows-effort? model-cfg)
                                          (:effort charge))
                       :allowed-tools   allowed-tools
+                      :unavailable-tool-servers unavailable
                       :boot-files      boot-files
                       :rules-text      rules-text
                       :skill-menu-text (:text (first (filter #(= :skill-menu (:id %)) sections)))
