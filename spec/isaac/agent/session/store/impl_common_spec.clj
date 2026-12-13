@@ -158,6 +158,21 @@
       (should (every? #(not (str/ends-with? % "session.edn")) @reads))
       (should (<= (count (filter #(str/ends-with? % "/absent/session.edn") @checks)) 2))))
 
+  (it "backfills title, origin and the first user line from a legacy session"
+    (let [fs* (fs*)
+          dir (sut/session-dir test-dir "cordelia" "legacy")]
+      (sut/mkdirs*! fs* dir)
+      (sut/atomic-spit! fs* (sut/session-edn-path test-dir "cordelia" "legacy")
+                        (sut/write-edn {:id "legacy" :name "legacy" :crew "cordelia"
+                                        :title "Beacon" :origin {:kind :discord}}))
+      (sut/write-transcript! test-dir "cordelia" "legacy"
+                             [{:type "message" :message {:role "user" :content "  First light\nSecond"}}] fs*)
+      (sut/write-index! fs* test-dir {"legacy" {:crew "cordelia"}})
+      (let [row (get (sut/repair-index! fs* test-dir) "legacy")]
+        (should= "Beacon" (:title row))
+        (should= {:kind :discord} (:origin row))
+        (should= "First light" (:preview row)))))
+
   (it "rebuilds the index only on explicit repair"
     (let [fs* (fs*)]
       (sut/mkdirs*! fs* (sut/session-dir test-dir "cordelia" "lantern-room"))

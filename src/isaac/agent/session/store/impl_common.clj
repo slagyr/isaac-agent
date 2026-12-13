@@ -598,7 +598,7 @@
 (def listing-fields [:id :crew :updated-at :created-at :name :title :parent :origin :tags :preview])
 
 (defn listing-row [entry]
-  (select-keys entry (concat listing-fields [:key :sessionId :nonce :cwd :channel :chat-type
+  (select-keys entry (concat listing-fields [:key :sessionId :nonce :cwd :channel :comms :chat-type
                                              :session-policy :history-retention :compaction-count
                                              :segment :input-tokens :turn-input-tokens :last-input-tokens
                                              :last-output-tokens :output-tokens :total-tokens :cache-read :cache-write])))
@@ -621,8 +621,7 @@
                              (assoc m id (merge (select-keys (get current id) [:updated-at])
                                                 (listing-row loc)
                                                 (when-let [preview (or (:preview (get current id))
-                                                                       (some->> (read-chronicle root id fs)
-                                                                                (some preview-text)))]
+                                                                       (some preview-text (read-chronicle root id fs)))]
                                                   {:preview preview}))))
                            {}
                            scanned)]
