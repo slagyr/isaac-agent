@@ -159,6 +159,15 @@
                               :expires_in    -3600}
                              mem))))
 
+(defn provider-oauth-token-valid-for [provider seconds]
+  (with-mem-fs
+    (fn [mem]
+      (auth-store/save-tokens! (auth-root) provider
+                               {:access_token  "at-valid"
+                                :refresh_token "rt-valid"
+                                :expires_in    (parse-long seconds)}
+                               mem))))
+
 (defn oauth-token-refresh-returns [access-token expires-in]
   (g/assoc! :oauth-refresh-stub
             {:access_token access-token :expires_in (parse-long expires-in)}))
@@ -308,6 +317,9 @@
   "Asserts the provider has no active wall.")
 
 (defgiven #"chatgpt oauth token is expired with refresh \"([^\"]+)\"" isaac.agent.auth-steps/chatgpt-oauth-token-expired-with-refresh)
+
+(defgiven "{provider} oauth token is valid for {seconds} seconds" isaac.agent.auth-steps/provider-oauth-token-valid-for
+  "Persists an unexpired oauth token for the provider; no refresh is due.")
 
 (defgiven #"oauth token refresh returns access token \"([^\"]+)\" expires in (\d+)" isaac.agent.auth-steps/oauth-token-refresh-returns)
 

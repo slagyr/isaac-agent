@@ -4,8 +4,9 @@
     [clojure.string :as str]
     [isaac.agent.drive.provider-wall :as provider-wall]
     [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.llm.auth.device-code :as device-code]
     [isaac.foundation.fs :as fs]
-    [isaac.agent.llm.auth.device-code :as device-code]))
+    [isaac.foundation.logger :as log]))
 
 (def ^:private refresh-lead-time-ms (* 5 60 1000))
 
@@ -112,4 +113,6 @@
                                (not (:refresh_token response))
                                (assoc :refresh_token (:refresh tokens)))
                              fs*)
-               {:tokens (load-tokens auth-dir provider-name fs*)}))))))))
+               (let [saved (load-tokens auth-dir provider-name fs*)]
+                 (log/info :auth/refreshed :provider provider-name :expires (:expires saved))
+                 {:tokens saved})))))))))

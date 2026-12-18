@@ -1,9 +1,10 @@
 (ns isaac.agent.llm.auth.store-spec
   (:require
     [cheshire.core :as json]
-    [isaac.foundation.fs :as fs]
     [isaac.agent.llm.auth.device-code :as device-code]
     [isaac.agent.llm.auth.store :as sut]
+    [isaac.foundation.fs :as fs]
+    [isaac.foundation.logger :as log]
     [isaac.foundation.marigold :as marigold]
     [speclj.core :refer :all]))
 
@@ -115,6 +116,7 @@
       (should-not (sut/token-needs-refresh? {:expires (+ (System/currentTimeMillis) (* 10 60 1000))}))))
 
   (describe "refresh-oauth-tokens!"
+    (around [it] (log/capture-logs (it)))
 
     (it "refreshes expired tokens and persists a future expiry"
       (sut/save-tokens! "/auth" oauth-provider {:access_token  "at-old"
@@ -127,8 +129,13 @@
         (let [{:keys [tokens]} (sut/refresh-oauth-tokens! "/auth" oauth-provider @fs @oauth-descriptor)]
           (should= "at-new" (:access tokens))
           (should-not (sut/token-expired? tokens))
-          (let [saved (json/parse-string (fs/slurp @fs "/auth/auth.json") true)]
-            (should= "at-new" (get-in saved [(keyword oauth-provider) :access]))))))
+          (let [saved (json/parse-string (fs/slurp @fs "/auth/auth.json") true)
+                entry (first (filter #(= :auth/refreshed (:event %)) @log/captured-logs))]
+            (should= "at-new" (get-in saved [(keyword oauth-provider) :access]))
+            (should= :info (:level entry))
+            (should= oauth-provider (:provider entry))
+            (should= (:expires tokens) (:expires entry))
+            (should-not (re-find #"at-new|rt-stored" (pr-str entry)))))))
 
     (it "treats refresh failure without a 429 as unavailable using the default retry"
       (sut/save-tokens! "/auth" oauth-provider {:access_token  "at-old"
