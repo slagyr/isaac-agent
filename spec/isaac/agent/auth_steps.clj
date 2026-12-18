@@ -10,6 +10,7 @@
     [isaac.agent.llm.auth.device-code :as device-code]
     [isaac.agent.llm.http :as llm-http]
     [isaac.agent.llm.auth.store :as auth-store]
+    [isaac.agent.drive.provider-wall :as provider-wall]
     [isaac.foundation.nexus :as nexus]))
 
 (defn- stubbed-device-code-login? []
@@ -91,6 +92,43 @@
   (let [output (g/get :output)]
     (g/should (or (str/includes? output "API key")
                   (str/includes? output "Enter")))))
+
+(defn- feature-root []
+  (or (g/get :runtime-root-dir) (g/get :root) "target/test-state"))
+
+(defn- feature-fs []
+  (or (g/get :mem-fs) (nexus/get :fs) (fs/real-fs)))
+
+(defn- oauth-entry [access refresh]
+  {:type "oauth" :access access :refresh refresh :expires (+ (System/currentTimeMillis) 3600000)})
+
+(defn- write-provider-tokens! [provider access refresh]
+  (let [root     (feature-root)
+        fs*      (feature-fs)
+        path     (str root "/auth.json")
+        existing (if (fs/exists? fs* path) (json/parse-string (fs/slurp fs* path) true) {})]
+    (fs/mkdirs fs* (fs/parent path))
+    (fs/spit fs* path (json/generate-string (assoc existing (keyword provider) (oauth-entry access refresh))))))
+
+(defn provider-walled? [provider]
+  (boolean (provider-wall/active-wall provider (java.time.Instant/now)
+                                       {:root (feature-root) :fs (feature-fs)})))
+
+(defn tokens-replaced-by-fresh-login [provider]
+  (write-provider-tokens! provider (str "fresh-access-" provider) (str "fresh-refresh-" provider)))
+
+(defn tokens-rewritten-unchanged [provider]
+  (let [root (feature-root)
+        fs*  (feature-fs)
+        path (str root "/auth.json")]
+    (when (fs/exists? fs* path)
+      (fs/spit fs* path (fs/slurp fs* path)))))
+
+(defn provider-is-walled [provider]
+  (g/should (provider-walled? provider)))
+
+(defn provider-is-not-walled [provider]
+  (g/should-not (provider-walled? provider)))
 
 (defn credentials-removed [_provider]
   (let [output (g/get :output)]
@@ -254,6 +292,20 @@
 
 (defthen "credentials for {provider:string} are removed" isaac.agent.auth-steps/credentials-removed
   "Asserts the logout message appeared in stdout.")
+
+(defwhen "the stored oauth tokens for {provider:string} are replaced by a fresh login"
+  isaac.agent.auth-steps/tokens-replaced-by-fresh-login
+  "Rewrites the provider's auth.json entry with new tokens, the way a separate-process `isaac auth login` does. Does not touch the in-process wall atom.")
+
+(defwhen "the stored oauth tokens for {provider:string} are rewritten unchanged"
+  isaac.agent.auth-steps/tokens-rewritten-unchanged
+  "Rewrites auth.json with the same tokens, so a rewrite that is not a new credential leaves the wall alone.")
+
+(defthen "the provider {provider:string} is walled" isaac.agent.auth-steps/provider-is-walled
+  "Asserts the provider still has an active wall.")
+
+(defthen "the provider {provider:string} is not walled" isaac.agent.auth-steps/provider-is-not-walled
+  "Asserts the provider has no active wall.")
 
 (defgiven #"chatgpt oauth token is expired with refresh \"([^\"]+)\"" isaac.agent.auth-steps/chatgpt-oauth-token-expired-with-refresh)
 

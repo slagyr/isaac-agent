@@ -941,6 +941,27 @@
 (defn- turn-now []
   (or memory/*now* (memory/now)))
 
+(defn- wall-store
+  "Where a provider's credential lives, so a wall recorded against it can
+   notice when a separate-process login replaces it. auth.json sits at the
+   Isaac root, the same place `isaac auth login` writes it."
+  [ctx]
+  (let [charge (:charge ctx)]
+    {:root (or (:root ctx)
+               (nexus/get :root)
+               (:root charge)
+               (get-in charge [:config :root])
+               (loader/root))
+     :fs   (or (nexus/get :fs) (fs/instance))}))
+
+(defn- remember-wall! [ctx session-key provider weather]
+  (when (and weather (not (bridge/cancelled? session-key)))
+    (provider-wall/record-wall! provider
+                                (:reason weather)
+                                (:retry-after-ms weather)
+                                (turn-now)
+                                (wall-store ctx))))
+
 (defn- log-model-fallback! [skipped next reason]
   (log/info :turn/model-fallback
             :skipped-model skipped
@@ -1277,7 +1298,7 @@
             ;; so context overflow can compact and retry that same model.
             prepared      (fn [link check-context? ready-req]
                             (when (and (:provider link)
-                                       (nil? (provider-wall/active-wall (:provider-name link) (turn-now))))
+                                       (nil? (provider-wall/active-wall (:provider-name link) (turn-now) (wall-store ctx))))
                               (let [req (or ready-req (request-for link))]
                                 (when (or (not check-context?) (fits? link req))
                                   req))))
@@ -1288,7 +1309,10 @@
             fallbacks     (fallback/fallback-links ctx session-key)
             head          @active*
             loop-result   (if (empty? fallbacks)
-                            (attempt)
+                            (let [result (attempt)]
+                              (remember-wall! ctx session-key (:provider-name @active*)
+                                              (provider-wall/fallback-weather result config (:provider-name @active*)))
+                              result)
                             (letfn [(exhausted! [link reason result]
                                       (notify-chain-exhausted! config session-key
                                                                (:provider-name link)
@@ -1307,10 +1331,7 @@
                                             ;; Leaving this model: what it spent is spent,
                                             ;; whichever model (if any) answers next.
                                             (keep-cycle-usage! ctx session-key result)
-                                            (provider-wall/record-wall! (:provider-name link)
-                                                                        (:reason weather)
-                                                                        (:retry-after-ms weather)
-                                                                        (turn-now))
+                                            (remember-wall! ctx session-key (:provider-name link) weather)
                                             (if-let [[next next-req remaining*] (fallback/search remaining #(prepared % true nil))]
                                               (do
                                                 (log-model-fallback! (:model link) (:model next) (:reason weather))
@@ -1324,9 +1345,9 @@
                                   (if-let [[link req remaining] (fallback/search fallbacks #(prepared % true nil))]
                                     (do
                                       (log-model-fallback! (:model head) (:model link)
-                                                           (:reason (provider-wall/active-wall (:provider-name head) now)))
+                                                           (:reason (provider-wall/active-wall (:provider-name head) now (wall-store ctx))))
                                       (drive! link req remaining))
-                                    (let [wall   (provider-wall/active-wall (:provider-name head) now)
+                                    (let [wall   (provider-wall/active-wall (:provider-name head) now (wall-store ctx))
                                           result {:unavailable?   true
                                                   :reason         (:reason wall :wall)
                                                   :retry-after-ms (:retry-after-ms wall)

@@ -1,7 +1,9 @@
 (ns isaac.agent.drive.provider-wall-spec
   (:require
+    [cheshire.core :as json]
     [clojure.string :as str]
     [isaac.agent.drive.provider-wall :as sut]
+    [isaac.foundation.fs :as fs]
     [speclj.core :refer :all]))
 
 (describe "provider wall classification"
@@ -142,6 +144,37 @@
     (let [now (java.time.Instant/parse "2026-04-21T10:00:00Z")]
       (sut/record-wall! "chatgpt" :wall 60000 now)
       (should (sut/active-wall "chatgpt" (.plusMillis now 1000)))))
+
+  (context "a wall does not outlive the credential it was recorded against"
+    (with fs (fs/mem-fs))
+    (before (fs/spit @fs "/root/auth.json"
+                     (json/generate-string {:chatgpt {:type "oauth" :access "old-access" :refresh "old-refresh"}
+                                            :grok    {:type "oauth" :access "grok-access" :refresh "grok-refresh"}})))
+
+    (it "forgets the wall when the provider's stored tokens are replaced"
+      (let [now (java.time.Instant/parse "2026-04-21T10:00:00Z")]
+        (sut/record-wall! "chatgpt" :wall 60000 now {:root "/root" :fs @fs})
+        (fs/spit @fs "/root/auth.json"
+                 (json/generate-string {:chatgpt {:type "oauth" :access "fresh-access" :refresh "fresh-refresh"}
+                                        :grok    {:type "oauth" :access "grok-access" :refresh "grok-refresh"}}))
+        (should-be-nil (sut/active-wall "chatgpt" (.plusMillis now 1000) {:root "/root" :fs @fs}))))
+
+    (it "keeps the wall when the stored tokens are rewritten unchanged"
+      (let [now (java.time.Instant/parse "2026-04-21T10:00:00Z")]
+        (sut/record-wall! "chatgpt" :wall 60000 now {:root "/root" :fs @fs})
+        (fs/spit @fs "/root/auth.json"
+                 (json/generate-string {:chatgpt {:type "oauth" :access "old-access" :refresh "old-refresh"}
+                                        :grok    {:type "oauth" :access "grok-access" :refresh "grok-refresh"}}))
+        (should= :wall (:reason (sut/active-wall "chatgpt" (.plusMillis now 1000) {:root "/root" :fs @fs})))))
+
+    (it "keeps the wall when a different provider's tokens are replaced"
+      (let [now (java.time.Instant/parse "2026-04-21T10:00:00Z")]
+        (sut/record-wall! "chatgpt" :wall 60000 now {:root "/root" :fs @fs})
+        (fs/spit @fs "/root/auth.json"
+                 (json/generate-string {:chatgpt {:type "oauth" :access "old-access" :refresh "old-refresh"}
+                                        :grok    {:type "oauth" :access "fresh-grok" :refresh "fresh-grok-refresh"}}))
+        (should= :wall (:reason (sut/active-wall "chatgpt" (.plusMillis now 1000) {:root "/root" :fs @fs})))))
+    )
 
   (it "fallback-weather is wall, auth, and stall — not a contract error or overflow"
     (should= :wall (:reason (sut/fallback-weather {:error :rate-limited :status 429 :retry-after-ms 60000 :message "slow"}

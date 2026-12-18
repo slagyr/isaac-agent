@@ -21,7 +21,6 @@ Feature: A fresh login clears the provider's wall (isaac-p6j0)
       | name      | crew  |
       | trash-can | oscar |
 
-  @wip
   Scenario: a fresh login clears the wall so the next turn reaches the provider
     Given the following model responses are queued:
       | model        | type       | status | message                                               |
@@ -36,7 +35,6 @@ Feature: A fresh login clears the provider's wall (isaac-p6j0)
     And the user sends "knock knock" on session "trash-can"
     Then the turn result is "reply"
 
-  @wip
   Scenario: unchanged tokens leave the wall in place
     Given the following model responses are queued:
       | model        | type       | status | message                                               |
@@ -45,7 +43,6 @@ Feature: A fresh login clears the provider's wall (isaac-p6j0)
     When the stored oauth tokens for "chatgpt" are rewritten unchanged
     Then the provider "chatgpt" is walled
 
-  @wip
   Scenario: a login for another provider does not clear this provider's wall
     Given the following model responses are queued:
       | model        | type       | status | message                                               |

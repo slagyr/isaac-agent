@@ -1,7 +1,9 @@
 (ns isaac.agent.drive.provider-wall
   (:require
+    [cheshire.core :as json]
     [clojure.string :as str]
     [isaac.agent.config.defaults :as defaults]
+    [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log])
   (:import (java.time Instant)))
 
@@ -184,27 +186,67 @@
 (defn- clock [now]
   (or now (Instant/now)))
 
+(defn- stored-credential
+  "The provider's entry in auth.json, or nil when there is no store to read.
+   A missing file is itself an identity: the wall was recorded against nothing."
+  [{:keys [root fs]}]
+  (when (and root fs)
+    (let [path (str root "/auth.json")]
+      (if (fs/exists? fs path)
+        (json/parse-string (fs/slurp fs path) true)
+        {}))))
+
+(defn- credential-identity [auth provider]
+  (when auth
+    (get auth (keyword provider))))
+
+(defn- credential-changed?
+  "True when the provider's stored tokens are no longer the ones the wall was
+   recorded against. A wall must not outlive the credential that earned it:
+   `isaac auth login` writes auth.json from a separate process and cannot
+   reach this atom, so the next read is what forgets the wall."
+  [wall opts]
+  (when-let [auth (stored-credential opts)]
+    (not= (:credential wall) (credential-identity auth (:provider wall)))))
+
+(defn forget-wall!
+  "Drop one provider's wall. Nil provider is a no-op."
+  [provider]
+  (when (seq provider)
+    (swap! walls* dissoc provider)
+    nil))
+
 (defn record-wall!
   "Remember that `provider` (display name) is unusable until `retry-after-ms`
-   has passed. A later model on the same provider is not a way around it."
-  [provider reason retry-after-ms now]
-  (when (seq provider)
-    (let [now*  (clock now)
-          ms    (long (or retry-after-ms 0))
-          until (.plusMillis ^Instant now* ms)
-          wall  {:until          until
-                 :reason         (or reason :wall)
-                 :retry-after-ms ms
-                 :provider       provider}]
-      (swap! walls* assoc provider wall)
-      wall)))
+   has passed. A later model on the same provider is not a way around it.
+   When opts carry :root and :fs, the wall also remembers the stored
+   credential it was recorded against."
+  ([provider reason retry-after-ms now]
+   (record-wall! provider reason retry-after-ms now nil))
+  ([provider reason retry-after-ms now opts]
+   (when (seq provider)
+     (let [now*  (clock now)
+           ms    (long (or retry-after-ms 0))
+           until (.plusMillis ^Instant now* ms)
+           wall  {:until          until
+                  :reason         (or reason :wall)
+                  :retry-after-ms ms
+                  :provider       provider
+                  :credential     (credential-identity (stored-credential opts) provider)}]
+       (swap! walls* assoc provider wall)
+       wall))))
 
 (defn active-wall
-  "The recorded wall for `provider`, or nil once its retry-after has passed."
-  [provider now]
-  (when-let [wall (get @walls* provider)]
-    (when (.isBefore ^Instant (clock now) ^Instant (:until wall))
-      wall)))
+  "The recorded wall for `provider`, or nil once its retry-after has passed
+   or the stored credential it was recorded against has changed."
+  ([provider now]
+   (active-wall provider now nil))
+  ([provider now opts]
+   (when-let [wall (get @walls* provider)]
+     (if (credential-changed? wall opts)
+       (forget-wall! provider)
+       (when (.isBefore ^Instant (clock now) ^Instant (:until wall))
+         wall)))))
 
 (defn fallback-weather
   "Normalized unavailable result when the provider wall says to leave this
