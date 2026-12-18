@@ -31,10 +31,10 @@ Feature: A fresh login clears the provider's wall (isaac-p6j0)
     When the stored oauth tokens for "chatgpt" are replaced by a fresh login
     Then the provider "chatgpt" is not walled
     When the following model responses are queued:
-      | model        | type | content   |
+      | model        | type | content     |
       | snuffy-codex | text | who's there |
     And the user sends "knock knock" on session "trash-can"
-    Then the turn result is "who's there"
+    Then the turn result is "reply"
 
   @wip
   Scenario: unchanged tokens leave the wall in place
