@@ -34,3 +34,23 @@ Feature: OAuth token refresh
     And oauth token refresh returns a provider wall after 60 seconds
     Then chatgpt oauth access is deferred as a provider wall after 60 seconds
 
+
+  @wip
+  Scenario: Successful refresh logs auth/refreshed without secrets
+    Given chatgpt oauth token is expired with refresh "rt-old"
+    And oauth token refresh returns access token "at-new" expires in 3600
+    When chatgpt oauth access is resolved
+    Then the log has entries matching:
+      | level | event           | provider |
+      | :info | :auth/refreshed | chatgpt  |
+    And the log has no entries matching:
+      | message |
+      | at-new  |
+
+  @wip
+  Scenario: A token that does not need refresh logs nothing
+    Given chatgpt oauth token is valid for 3600 seconds
+    When chatgpt oauth access is resolved
+    Then the log has no entries matching:
+      | event           |
+      | :auth/refreshed |
