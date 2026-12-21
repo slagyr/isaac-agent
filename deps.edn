@@ -83,6 +83,8 @@
                            isaac.providers.kombucha/isaac.providers.kombucha {:local/root "modules/isaac.providers.kombucha"}
                            isaac.slash.echo/isaac.slash.echo    {:local/root "modules/isaac.slash.echo"}
                            isaac.api.tin-can/isaac.api.tin-can  {:local/root "modules/isaac.api.tin-can"}
+                           isaac.approvals.lockbox/isaac.approvals.lockbox {:local/root "modules/isaac.approvals.lockbox"}
+                           isaac.approvals.quicksand/isaac.approvals.quicksand {:local/root "modules/isaac.approvals.quicksand"}
                        isaac.session.lantern/isaac.session.lantern {:local/root "modules/isaac.session.lantern"}}
              :main-opts   ["-m" "gherclj.main"
                            "-f" "features"

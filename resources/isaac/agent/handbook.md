@@ -877,3 +877,20 @@ receives the turn's crew, cwd, config, root and fs, and returns a map with
 sorted by ascending order then id. Built-ins are boot files (100), rules
 (200), and skill menu (300). A failed contributor is skipped and warned about;
 it cannot prevent a turn. Section tokens are logged separately per request.
+
+## Pending human approvals
+
+A module can declare `:isaac.agent/approval-sources {<id> {:factory <symbol>}}`
+in `isaac-manifest.edn`. The zero-argument factory returns an
+`isaac.agent.approval.source/ApprovalSource`. Its `pending` operation lists
+requests as `{:id <string> :summary <string>}`. `approve` accepts a request id
+and an opaque proof string and returns `:approved` or `:refused`. `deny`
+accepts only the request id and throws if it cannot complete the denial.
+
+`isaac approvals` lists the pending requests by source. Run
+`isaac approvals approve <source> <id>` to relay the proof from stdin, or
+`isaac approvals deny <source> <id>` to deny without a proof. Approval reads
+until EOF and preserves whitespace, including trailing newlines. Isaac does
+not verify proofs or decide grant policy, and its approval logs include neither
+proofs nor request summaries. A failed source does not prevent other sources
+from listing their requests.

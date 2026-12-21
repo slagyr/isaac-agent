@@ -10,6 +10,11 @@
                          :value-spec {:type :map
                                       :factory isaac.agent.identifiers/register-entry!
                                       :schema {:factory {:type :symbol :validations [:present?]}}}}}
+               :approval-sources
+               {:description "Module-owned pending human approvals relayed outside the model."
+                :schema {:type :map :key-spec {:type :keyword}
+                         :value-spec {:type :map
+                                      :schema {:factory {:type :symbol :validations [:present?]}}}}}
                :system-sections
                {:description "Ordered, provider-neutral system prompt section contributors."
                 :schema {:type :map :key-spec {:type :keyword}
@@ -128,6 +133,11 @@
  :isaac/cli
  {:quota {:usage "quota [--provider <id>]" :summary "Show subscription quota by provider"
           :namespace isaac.agent.quota-cli :hosted true},
+  :approvals
+  {:usage "approvals [approve <source> <id> | deny <source> <id>]"
+   :summary "List and resolve pending human approvals"
+   :namespace isaac.agent.approval.cli
+   :local-only true},
   :auth
   {:usage "auth <subcommand> [options]",
    :summary "Manage authentication credentials",

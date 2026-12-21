@@ -1,0 +1,2 @@
+{:id :isaac.approvals.quicksand :version "0.1.0" :factory isaac.foundation.module.protocol/module
+ :isaac.agent/approval-sources {:quicksand {:factory isaac.approvals.quicksand/approval-source}}}

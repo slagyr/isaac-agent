@@ -12,6 +12,7 @@
     [isaac.agent.config.resolve :as resolve]
     [isaac.agent.drive.dispatch :as drive-dispatch]
     [isaac.agent.llm.provider :as llm-provider]
+    [isaac.agent.quota :as quota]
     [isaac.agent.step-tables :as match]
     [isaac.foundation.fs :as fs]
     [isaac.agent.llm.api.grover :as grover]
@@ -43,7 +44,7 @@
 
 (defn- with-current-time [f]
   (if-let [current-time (g/get :current-time)]
-    (binding [memory/*now* current-time]
+    (binding [memory/*now* current-time quota/*now* current-time]
       (f))
     (f)))
 

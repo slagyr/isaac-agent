@@ -1,8 +1,8 @@
-(ns isaac.agent.log-steps-spec
+(ns isaac.agent.log-content-steps-spec
   (:require
-    [isaac.agent.log-steps :as sut]
+    [isaac.agent.log-content-steps :as sut]
     [isaac.foundation.logger :as log]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [describe it should-throw]]))
 
 (describe "full log entry text count"
   (it "counts text found in nested fields, not just the message"

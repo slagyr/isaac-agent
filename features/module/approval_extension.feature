@@ -30,14 +30,12 @@ Feature: Approval extension — a module asks a human, Isaac only relays
       | log.output | :memory                                                                    |
       | modules    | {:isaac.approvals.lockbox {:local/root "modules/isaac.approvals.lockbox"}} |
 
-  @wip
   Scenario: pending requests are listed with the source's own summary
     When isaac is run with "approvals"
     Then the exit code is 0
     And the stdout matches:
       | lockbox  req-7  login to staging.example (lease 15m) |
 
-  @wip
   Scenario: approve hands the proof from stdin to the source unchanged
     Given stdin is:
       """
@@ -51,7 +49,6 @@ Feature: Approval extension — a module asks a human, Isaac only relays
       | level | event              | source  | id    |
       | :info | :approval/approved | lockbox | req-7 |
 
-  @wip
   Scenario: the source's refusal is the answer, and the proof is never logged
     Given stdin is:
       """
@@ -66,7 +63,6 @@ Feature: Approval extension — a module asks a human, Isaac only relays
       | :warn | :approval/refused | lockbox | req-7 |
     And the log has 0 entries matching "mallory-forged"
 
-  @wip
   Scenario: deny needs no proof
     Given stdin is empty
     When isaac is run with "approvals deny lockbox req-7"
@@ -74,7 +70,6 @@ Feature: Approval extension — a module asks a human, Isaac only relays
     And the stdout matches:
       | denied lockbox req-7 |
 
-  @wip
   Scenario: an unknown source is an error, not a silent approve
     Given stdin is:
       """
@@ -85,7 +80,6 @@ Feature: Approval extension — a module asks a human, Isaac only relays
     And the stdout matches:
       | unknown approval source: nowhere |
 
-  @wip
   Scenario: a failing source is skipped and the others still list
     Given the isaac EDN file "config/isaac.edn" exists with:
       | path       | value                                                                                                                                                 |

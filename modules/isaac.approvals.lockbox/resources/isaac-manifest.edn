@@ -1,0 +1,2 @@
+{:id :isaac.approvals.lockbox :version "0.1.0" :factory isaac.foundation.module.protocol/module
+ :isaac.agent/approval-sources {:lockbox {:factory isaac.approvals.lockbox/approval-source}}}

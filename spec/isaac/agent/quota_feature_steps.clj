@@ -29,20 +29,27 @@
             (fs/spit fs* path (json/generate-string
                                  (assoc-in data [(keyword provider) :account-id] account)))))))))
 
+(def ^:private DISPATCH_QUOTA_TIME
+  ;; Between the elapsed and upcoming resets in dispatch_quota.feature.
+  (java.time.Instant/parse "2026-12-13T12:00:00Z"))
+
 (defn held-report-is [provider table]
   (quota/clear-cache!)
-  (let [provider (str/replace provider #"^\"|\"$" "")]
-  (quota/hold-report! provider
-                      {:provider provider :status :ok :checked-at (java.util.Date.)
-                       :windows (mapv (fn [row]
-                                        (let [values (zipmap (:headers table) row)]
-                                          {:id (keyword (get values "id"))
-                                           :used-percent (double (parse-double (get values "used-percent")))
-                                           :limited? (= "true" (get values "limited?"))
-                                           :resets-at (java.util.Date/from
-                                                        (java.time.Instant/parse (get values "resets-at")))}))
-                                      (:rows table))})
-  nil))
+  (let [provider (str/replace provider #"^\"|\"$" "")
+        now      (or (g/get :current-time) DISPATCH_QUOTA_TIME)]
+    (g/assoc! :current-time now)
+    (binding [quota/*now* now]
+      (quota/hold-report! provider
+                          {:provider provider :status :ok :checked-at (java.util.Date/from now)
+                           :windows (mapv (fn [row]
+                                            (let [values (zipmap (:headers table) row)]
+                                              {:id (keyword (get values "id"))
+                                               :used-percent (double (parse-double (get values "used-percent")))
+                                               :limited? (= "true" (get values "limited?"))
+                                               :resets-at (java.util.Date/from
+                                                            (java.time.Instant/parse (get values "resets-at")))}))
+                                          (:rows table))}))
+    nil))
 
 (defn held-report-unknown [provider]
   (quota/clear-cache!)

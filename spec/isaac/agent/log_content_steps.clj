@@ -1,4 +1,4 @@
-(ns isaac.agent.log-steps
+(ns isaac.agent.log-content-steps
   "Assertions on the full captured structured log entry, complementing
    foundation's field-based log assertions."
   (:require
@@ -6,10 +6,10 @@
     [gherclj.core :as g :refer [defthen helper!]]
     [isaac.foundation.logger :as log]))
 
-(helper! isaac.agent.log-steps)
+(helper! isaac.agent.log-content-steps)
 
 (defn log-entries-containing-count [expected text]
   (g/should= (parse-long expected)
              (count (filter #(str/includes? (pr-str %) text) (log/get-entries)))))
 
-(defthen #"the log has (\d+) entries matching \"([^\"]+)\"" isaac.agent.log-steps/log-entries-containing-count)
+(defthen #"the log has (\d+) entries matching \"([^\"]+)\"" isaac.agent.log-content-steps/log-entries-containing-count)
