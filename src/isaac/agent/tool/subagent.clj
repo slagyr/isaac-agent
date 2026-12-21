@@ -64,19 +64,19 @@
                               0))
               usage   (:usage result)
               tokens  (+ (or (:prompt-tokens usage) 0) (or (:output-tokens usage) 0))
-              outcome (if (= :cancelled (:ended-by result)) :cancelled
+              status  (if (= :cancelled (:ended-by result)) :cancelled
                           (if (= :ok outcome) :ok :failed))]
-          (if (= "suspended" (:stopReason result))
+          (if (or (= :suspended outcome) (= "suspended" (:stopReason result)))
             (when-not (= :resume (get-in result [:origin :kind]))
               (queue/transition-turn! (:request-id ctx) completable? {:state :suspended}))
             (when (queue/transition-turn! (:request-id ctx) completable?
-                                          {:state :finished :cycles cycles :tokens tokens :outcome outcome})
+                                          {:state :finished :cycles cycles :tokens tokens :outcome status})
               (when (= :resume (get-in result [:origin :kind]))
-                (finish-replacement! (:request-id ctx) outcome))
+                (finish-replacement! (:request-id ctx) status))
               (log/info :subagent/ended :parent parent :session child :crew crew :model model
-                        :cycles cycles :tokens tokens :outcome (name outcome))
+                        :cycles cycles :tokens tokens :outcome (name status))
               (deliver! parent child crew model
-                        (cond-> (assoc ctx :cycles cycles) (= :cancelled outcome) (assoc :content "Child cancelled.")))))))
+                        (cond-> (assoc ctx :cycles cycles) (= :cancelled status) (assoc :content "Child cancelled.")))))))
       (on-turn-died [_ ctx reason]
         (when (queue/transition-turn! (:request-id ctx) completable? {:state :finished :outcome :failed})
           (finish-replacement! (:request-id ctx) :failed)

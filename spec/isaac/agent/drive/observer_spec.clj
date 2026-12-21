@@ -3,7 +3,7 @@
     [clojure.string :as str]
     [isaac.agent.drive.observer :as sut]
     [isaac.foundation.logger :as log]
-    [speclj.core :refer [after before describe it should should-be-nil should= should-contain should-not]]))
+    [speclj.core :refer [after before describe it should should-be-nil should= should-contain]]))
 
 (describe "turn observer registry"
 
@@ -39,6 +39,12 @@
 
   (it "classifies a successful result as :ok"
     (should= :ok (sut/outcome {})))
+
+  (it "classifies a shutdown as suspended rather than successful"
+    (should= :suspended (sut/outcome {:ended-by :suspended})))
+
+  (it "classifies a turn parked for retry as suspended even when the provider is unavailable"
+    (should= :suspended (sut/outcome {:stopReason "suspended" :unavailable? true})))
 
   (it "classifies an error result as :error with a reason"
     (should= {:kind :error :reason "fog rolled in"}
@@ -134,6 +140,10 @@
                   (print "Land ho ahead")
                   (sut/on-turn-ended obs {:session-key "crows-nest"} :ok)))]
       (should (re-find #"(?s)turn started.*Land ho ahead.*turn ended \(ok\)" out))))
+
+  (it "reports a pause without calling it a failure"
+    (let [out (with-out-str (sut/on-turn-ended (sut/lookout) {} :suspended))]
+      (should= "turn suspended\n" out)))
 
   (it "prints turn ended (error ...) on a failed outcome"
     (let [out (with-out-str

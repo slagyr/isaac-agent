@@ -82,18 +82,20 @@
       (keyword s))))
 
 (defn outcome
-  "Classify a turn result for observers. Success is :ok. Failures are
-   {:kind :error :reason <message>}."
+  "Classify a turn result for observers as :ok, :suspended (will resume),
+   or {:kind :error :reason <message>}."
   [result]
-  (if (or (:error result)
-          (:unavailable? result)
-          (get-in result [:response :error]))
+  (cond
+    (or (= :suspended (:ended-by result)) (= "suspended" (:stopReason result))) :suspended
+
+    (or (:error result) (:unavailable? result) (get-in result [:response :error]))
     {:kind   :error
      :reason (or (:message result)
                  (some-> (:error result) name)
                  (some-> (get-in result [:response :error]) str)
                  "unknown")}
-    :ok))
+
+    :else :ok))
 
 (defn- invoke-one [obs method ctx extra]
   (try
@@ -121,17 +123,17 @@
      (invoke-one obs method ctx extra))))
 
 (defn lookout
-  "Built-in observer: narrates turn started / turn ended (ok|error ...) on stdout."
+  "Built-in observer: narrates turn starts, suspensions, and endings on stdout."
   ([] (lookout nil))
   ([_params]
    (reify TurnObserver
      (on-turn-started [_ _ctx]
        (println "turn started"))
      (on-turn-ended [_ _ctx outcome]
-       (if (= :ok outcome)
-         (println "turn ended (ok)")
-         (let [reason (or (:reason outcome) "unknown")]
-           (println (str "turn ended (error " reason ")")))))
+       (case outcome
+         :ok (println "turn ended (ok)")
+         :suspended (println "turn suspended")
+         (println (str "turn ended (error " (or (:reason outcome) "unknown") ")"))))
      (on-turn-died [_ _ctx reason]
        (println (str "turn ended (error " reason ")"))))))
 

@@ -1924,7 +1924,7 @@
                       :context-window 4096
                       :observers      [obs]}]
         (with-redefs [turn-request/build-turn        (fn [c] (base-execution-ctx provider c))
-                      tool-loop/run         (fn [& _] {:error :http-error :status 403 :message "fog rolled in"})
+                      tool-loop/run         (fn [& _] {:error :http-error :status 400 :message "fog rolled in"})
                       sut/process-response! (fn [_ _ result _] result)]
           (sut/run-turn! charge))
         (should= :started (first @events))

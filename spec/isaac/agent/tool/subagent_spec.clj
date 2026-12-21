@@ -176,6 +176,13 @@
       (should= [] @delivered)
       (should= [["turn-1" {:state :suspended}]] @changes)))
 
+  (it "keeps the child suspended when shutdown reports a suspended outcome"
+    (let [changes (atom [])]
+      (with-redefs [queue/transition-turn! (fn [id _ attrs] (swap! changes conj [id attrs]) false)]
+        (observer/on-turn-ended ((sut/observer-factory) ["bridge" "child" "scout" "parrot"])
+                                {:request-id "turn-1" :result {:ended-by :suspended}} :suspended))
+      (should= [["turn-1" {:state :suspended}]] @changes)))
+
   (it "reports elapsed-so-far and no false cycle count for a running child"
     (let [started (str (.minusSeconds (java.time.Instant/now) 90))]
       (with-redefs [bounds/session-store (constantly :store)
