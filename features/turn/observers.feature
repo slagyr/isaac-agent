@@ -26,7 +26,7 @@ Feature: Turn observers — lookout
   Scenario: the lookout reports a failed turn's outcome
     Given the following model responses are queued:
       | type       | status | message       | model |
-      | http-error | 403    | fog rolled in | echo  |
+      | http-error | 400    | fog rolled in | echo  |
     When isaac is run with "prompt -m 'Scan the horizon' --session crows-nest --observer lookout"
     Then the exit code is 1
     And the stdout contains "turn started"
