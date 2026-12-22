@@ -15,9 +15,33 @@
     [isaac.agent.tool.builtin :as builtin]
     [isaac.agent.tool.memory :as memory]
     [isaac.agent.tool.registry :as tool-registry]
+    [isaac.agent.turn.queue :as turn-queue]
     [speclj.core :refer :all]))
 
 (describe "session cli"
+
+  ;; experiments/turn-reply-retention: a deleted session's stored turn
+  ;; replies (a second copy of its transcript) go with it.
+  (it "deletes a session and drops its turns' stored replies, matched by its id"
+    (helper/create-session! "/test/sessions" "Design Chat" {:crew "main"})
+    (let [root (#'sut/resolve-root {:home "/test"})]
+      (binding [turn-queue/*root* root]
+        (turn-queue/enqueue! {:id "d-1" :session "design-chat" :input "hi" :state :finished :outcome :ok :reply "Design notes."})
+        (turn-queue/enqueue! {:id "o-1" :session "other" :input "hi" :state :finished :outcome :ok :reply "Other notes."}))
+      (let [output (with-out-str (should= 0 (sut/run-fn {:home "/test" :_raw-args ["delete" "Design Chat"]})))]
+        (should-contain "deleted: Design Chat" output))
+      (binding [turn-queue/*root* root]
+        (should-not-contain :reply (turn-queue/read-held "d-1"))
+        (should= :session-deleted (:reply-cleared (turn-queue/read-held "d-1")))
+        (should= "Other notes." (:reply (turn-queue/read-held "o-1"))))))
+
+  (it "leaves stored replies alone when the session to delete is not found"
+    (let [root (#'sut/resolve-root {:home "/test"})]
+      (binding [turn-queue/*root* root]
+        (turn-queue/enqueue! {:id "d-1" :session "design-chat" :input "hi" :state :finished :outcome :ok :reply "Design notes."}))
+      (with-out-str (should= 1 (sut/run-fn {:home "/test" :_raw-args ["delete" "design-chat"]})))
+      (binding [turn-queue/*root* root]
+        (should= "Design notes." (:reply (turn-queue/read-held "d-1"))))))
 
   #_{:clj-kondo/ignore [:invalid-arity :unresolved-symbol]}
   (around [it]

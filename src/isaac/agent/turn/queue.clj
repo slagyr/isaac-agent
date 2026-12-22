@@ -12,6 +12,7 @@
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log])
   (:import
+    (java.time Instant)
     (java.util UUID)))
 
 (defn- write-edn [value]
@@ -142,5 +143,107 @@
 (defn transition-turn! [id from-states attrs]
   (store/transition-turn! (store/file-store (filesystem) (runtime-root)) id from-states attrs))
 
+(def reply-limit
+  "Most characters of a turn's final reply kept on its record."
+  32768)
+
+(defn reply-attrs
+  "The final reply of a turn that ended well, for its record. The live comm
+   that would carry it is process-local; after a restart the record is the
+   only place a later reader (a cron tick) can find it."
+  [result]
+  (let [text (or (:content result) (get-in result [:response :content]))]
+    (when (and (string? text)
+               (not (:error result))
+               (not= "suspended" (:stopReason result))
+               (not (str/blank? text)))
+      (if (> (count text) reply-limit)
+        {:reply (subs text 0 reply-limit) :reply-truncated? true :reply-chars (count text)}
+        {:reply text}))))
+
+(defn parked?
+  "A queued record parked on provider weather. Subagent records are closed by
+   their own observer, so they never count."
+  [record]
+  (and (= :suspended (:state record))
+       (not= :subagent (get-in record [:origin :kind]))))
+
+(defn parked-record
+  "The session's latest weather-parked record: the one its turn marker carries.
+   all-turns is already ordered by :created-at."
+  [session]
+  (->> (all-turns)
+       (filter #(and (= session (:session %)) (parked? %)))
+       last))
+
+(defn- ended-attrs [result]
+  (cond
+    (= "cancelled" (:stopReason result)) {:outcome :cancelled}
+    (:error result) {:outcome :error :reason (or (:message result) (name (:error result)))}
+    :else (merge {:outcome :ok} (reply-attrs result))))
+
+(defn finish-parked!
+  "Closes the session's parked record once its weather resume ends or it is
+   cancelled, as process-record! would have. The resume runs on the null comm, so nobody got
+   the reply: it is kept on the record for a later reader (a cron tick)."
+  [session result]
+  (when-let [record (parked-record session)]
+    (transition-turn! (:id record) #{:suspended}
+                      (assoc (ended-attrs result) :state :finished))))
+
 (defn claim! [id]
   (store/claim! (store/file-store (filesystem) (runtime-root)) id))
+
+;; region ----- Stored replies -----
+
+;; A comm-less woken turn keeps its final reply on its record (:reply) so a
+;; later reader can deliver it. That is a second copy of transcript text, so
+;; it is dropped once delivered, when its session is deleted, and after
+;; reply-ttl-ms. The record keeps why and when (:reply-cleared,
+;; :reply-cleared-at) and the reply's length (:reply-chars), never the text.
+
+(def reply-ttl-ms
+  "How long an undelivered stored reply outlives its turn: eight days, one
+   weekly cron interval plus a day, so a weekly job's next tick still finds it."
+  (* 8 24 60 60 1000))
+
+(defn- without-reply [record reason now]
+  (-> record
+      (dissoc :reply)
+      (assoc :reply-cleared reason
+             :reply-cleared-at (str now)
+             :reply-chars (or (:reply-chars record) (count (:reply record))))))
+
+(defn clear-reply!
+  "Drops a record's stored reply text. reason is :delivered, :session-deleted
+   or :expired. A record with no stored reply is left untouched (nil)."
+  [id reason]
+  (let [now (memory/now)]
+    (store/swap-turn! (store/file-store (filesystem) (runtime-root)) id
+                      #(when (contains? % :reply) (without-reply % reason now)))))
+
+(defn- clear-replies! [pred reason]
+  (let [cleared (->> (all-turns)
+                     (filter pred)
+                     (keep #(clear-reply! (:id %) reason))
+                     count)]
+    (when (pos? cleared)
+      (log/info :turn.queue/replies-cleared :reason reason :count cleared))
+    cleared))
+
+(defn clear-session-replies!
+  "Drops the stored replies of a deleted session's turns. Returns the count."
+  [session]
+  (clear-replies! #(= session (:session %)) :session-deleted))
+
+(defn- epoch-ms [iso]
+  (try (.toEpochMilli (Instant/parse iso)) (catch Exception _ nil)))
+
+(defn expire-replies!
+  "Drops stored replies of turns that finished more than reply-ttl-ms before
+   now. Returns the count."
+  [^Instant now]
+  (let [cutoff (- (.toEpochMilli now) reply-ttl-ms)]
+    (clear-replies! #(when-let [at (epoch-ms (:finished-at %))] (< at cutoff)) :expired)))
+
+;; endregion ^^^^^ Stored replies ^^^^^

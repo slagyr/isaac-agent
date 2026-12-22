@@ -18,6 +18,7 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.drive.turn :as turn]
+    [isaac.agent.drive.weather :as weather]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
     [isaac.agent.tool.memory :as memory]
@@ -349,6 +350,14 @@
                      " requires observer " missing)}
       (dispatch-matched-charge! (assoc c :session-observers selected :context-mode mode)))))
 
+(defn- wake-parked-first!
+  "Resumes the session's parked turn if a login cleared it. True when other
+   input already waited behind that turn, so this charge must join the queue."
+  [session-store* session-key charge]
+  (binding [turn-queue/*root* (charge-root charge)]
+    (and (weather/wake-on-login! session-store* session-key)
+         (boolean (some #(= session-key (:session %)) (turn-queue/list-held))))))
+
 (defn- dispatch-matched-charge! [c]
   (let [{:keys [charge result]} (route-charge! c)]
     (if charge
@@ -374,9 +383,12 @@
               (let [charge (or (:charge ts-check) charge)]
                 (if-let [session-key (:session-key charge)]
                   (let [session-store* (or (:session-store charge) (nexus/get-in [:sessions :store]))
-                        sess           (request-policy charge)]
+                        sess           (request-policy charge)
+                        behind?        (and (not (:session-reserved? charge))
+                                            (wake-parked-first! session-store* session-key charge))]
                     (if (or (:session-reserved? charge)
-                            (store/mark-in-flight! session-store* session-key))
+                            (and (not behind?)
+                                 (store/claim-unparked! session-store* session-key)))
                       (do
                         (record-turn-marker! (or sess session-store*) session-key charge)
                         (let [turn-result (atom nil)]
@@ -401,7 +413,10 @@
                                   (isolate-cleanup! :drain-waiting-session
                                                     #((requiring-resolve 'isaac.agent.turn.worker/tick!)))))))))
                       (do (pool/release-all! (:pool-leases charge))
-                          (wait-for-session! (dissoc charge :pool-leases)))))
+                          (let [waiting (wait-for-session! (dissoc charge :pool-leases))]
+                            (when behind?
+                              ((requiring-resolve 'isaac.agent.turn.worker/wake!)))
+                            waiting))))
                   (turn/run-turn! (assoc charge :session-store (request-policy charge)))))))))
       result)))
 

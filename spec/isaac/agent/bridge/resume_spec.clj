@@ -209,6 +209,46 @@
       (should= (:id new-record) (:resumed-by old-record))
       (should= "t-orig" (:resumes new-record))))
 
+  ;; experiments/weather-resume-close: a restart during a weather park links
+  ;; the parked queued record to the turn that carries it on.
+  (it "closes the parked record a weather-marker boot resume replaces"
+    (helper/create-session! test-root "logbook")
+    (queue/enqueue! {:id "t-park" :session "logbook" :input "Daily check" :state :suspended :outcome :ok
+                     :origin {:kind :cron :name "daily"}})
+    (store/record-turn-marker! (store/registered-store) "logbook"
+                               {:source :cron :session-id "logbook" :suspended true :reason :wall
+                                :suspended-at "2026-04-21T09:50:00Z" :retry-at "2026-04-21T09:59:00Z"})
+    (sut/resume-interrupted-turns! {:session-store (store/registered-store)
+                                    :root test-root :cfg {}
+                                    :now (Instant/parse "2026-04-21T10:00:00Z")})
+    (let [all        (binding [queue/*root* test-root] (queue/all-turns))
+          old-record (first (filter #(= "t-park" (:id %)) all))
+          new-record (first (remove #(= "t-park" (:id %)) all))]
+      (should= :finished (:state old-record))
+      (should= :interrupted (:outcome old-record))
+      (should= (:id new-record) (:resumed-by old-record))
+      (should= "t-park" (:resumes new-record))))
+
+  (it "closes a parked subagent record and links it to the turn a weather-marker boot resume queues"
+    (helper/create-session! test-root "child")
+    (queue/enqueue! {:id "child-turn" :session "child" :input "Count moorings" :state :suspended
+                     :origin {:kind :subagent :parent "bridge"}})
+    (store/record-turn-marker! (store/registered-store) "child"
+                               {:session-id "child" :suspended true :source :subagent
+                                :retry-at "2026-04-21T09:59:00Z"
+                                :observers [[:subagent "bridge" "child" "scout" "parrot"]]
+                                :turn-id "child-turn"})
+    (sut/resume-interrupted-turns! {:session-store (store/registered-store)
+                                    :root test-root :cfg {}
+                                    :now (Instant/parse "2026-04-21T10:00:00Z")})
+    (let [all        (binding [queue/*root* test-root] (queue/all-turns))
+          old-record (first (filter #(= "child-turn" (:id %)) all))
+          new-record (first (remove #(= "child-turn" (:id %)) all))]
+      (should= :finished (:state old-record))
+      (should= :interrupted (:outcome old-record))
+      (should= (:id new-record) (:resumed-by old-record))
+      (should= "child-turn" (:resumes new-record))))
+
   (it "keeps the original sender and beneficiary on a resumed turn"
     (helper/create-session! test-root "logbook")
     (let [from {:kind :crew :id "ketch"}

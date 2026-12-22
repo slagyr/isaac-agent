@@ -4,11 +4,18 @@
     [isaac.agent.attention :as attention]
     [isaac.agent.charge :as charge]
     [isaac.agent.drive.observer :as observer]
+    [isaac.agent.bridge.cancellation :as cancellation]
+    [isaac.agent.bridge.suspend :as suspend]
     [isaac.agent.comm.null :as null-comm]
+    [isaac.agent.drive.provider-wall :as provider-wall]
+    [isaac.agent.llm.api.protocol :as api]
     [isaac.foundation.config.loader :as loader]
+    [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
+    [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.store.spi :as store]
-    [isaac.agent.tool.memory :as memory])
+    [isaac.agent.tool.memory :as memory]
+    [isaac.agent.turn.queue :as queue])
   (:import
     (java.time Instant)))
 
@@ -67,9 +74,24 @@
                                          {:reason reason :provider provider :message message}
                                          (.toEpochMilli ^Instant now))))
 
+(def ^:private login-cannot-clear
+  "Parks caused by this machine, not by the provider's answer to a credential."
+  #{:mcp-unavailable :launch-failed})
+
+(defn- suspended-on
+  "Where the turn parked. :routed is the provider the session resolved to, which
+   differs from :provider when a fallback model was the last one tried."
+  [existing reason {:keys [provider model routed credential-store]}]
+  (let [provider (or provider (:provider existing))]
+    (cond-> {:provider provider
+             :model    (or model (:model existing))}
+      (and credential-store (not (login-cannot-clear reason)))
+      (assoc :routed     routed
+             :credential (provider-wall/credential-mark provider credential-store)))))
+
 (defn stamp-weather!
   "Merge weather fields onto the session's turn marker and return a suspended result."
-  [store session-key result {:keys [cfg provider model now model-override observers turn-id]}]
+  [store session-key result {:keys [cfg provider now model-override observers turn-id] :as opts}]
   (let [reason        (or (weather-reason result) :wall)
         existing      (store/get-turn-marker store session-key)
         suspend-count (inc (or (:suspend-count existing) 0))
@@ -91,8 +113,7 @@
                                 :suspended      true
                                 :reason         reason
                                 :message        (:message result)
-                                :suspended-on   {:provider (or provider (get-in existing [:suspended-on :provider]))
-                                                 :model    (or model (get-in existing [:suspended-on :model]))}
+                                :suspended-on   (suspended-on (:suspended-on existing) reason opts)
                                 :suspended-at   (or (:suspended-at existing) (iso now*))
                                 :retry-at       (iso retry-at)
                                 :suspend-count  suspend-count)
@@ -141,6 +162,35 @@
     (.toEpochMilli ^Instant now))
   (store/record-turn-marker! store session-id (assoc marker :attention-posted true)))
 
+(defn- resume-charge [session-id marker]
+  (charge/build {:config         (or (loader/snapshot "weather resume") {})
+                 :session-key    session-id
+                 :input          "interrupted by provider weather; continue from the transcript."
+                 :comm           null-comm/channel
+                 :from-queue?    true
+                 :model-override (:model-override marker)
+                 :observers      (let [refs (:observers marker)]
+                                   (if (every? #(satisfies? observer/TurnObserver %) refs)
+                                     refs
+                                     (:observers (observer/resolve-submitted refs))))
+                 :turn-id        (:turn-id marker)}))
+
+(defn- credential-store []
+  {:root (or (nexus/get :root) (loader/root))
+   :fs   (or (nexus/get :fs) (fs/instance))})
+
+(defn- login-due?
+  "True when the provider this turn parked on has a new stored credential and
+   the session still resolves to the provider it was routed to. A turn moved
+   elsewhere has nothing to gain from the old provider's login."
+  [session-id marker]
+  (let [{:keys [provider routed credential] :as on} (:suspended-on marker)]
+    (boolean
+      (and (contains? on :credential)
+           (when-let [current (provider-wall/credential-mark provider (credential-store))]
+             (not= credential current))
+           (= routed (some-> (resume-charge session-id marker) :provider api/display-name))))))
+
 (defn- resume-suspended! [store session-id marker now trigger]
   (let [suspended-ms (when-let [at (:suspended-at marker)]
                        (- (.toEpochMilli ^Instant now) (.toEpochMilli (Instant/parse at))))]
@@ -150,29 +200,61 @@
               :suspended-ms suspended-ms)
     (binding [memory/*now* now]
       (let [result ((requiring-resolve 'isaac.agent.drive.turn/run-turn!)
-                    (charge/build {:config         (or (loader/snapshot "weather resume") {})
-                                   :session-key    session-id
-                                   :input          "interrupted by provider weather; continue from the transcript."
-                                   :comm           null-comm/channel
-                                   :from-queue?    true
-                                   :model-override (:model-override marker)
-                                   :observers      (let [refs (:observers marker)]
-                                                     (if (every? #(satisfies? observer/TurnObserver %) refs)
-                                                       refs
-                                                       (:observers (observer/resolve-submitted refs))))
-                                   :turn-id        (:turn-id marker)}))]
-        (when-not (= "suspended" (:stopReason result))
-          (store/clear-turn-marker! store session-id))
+                    (resume-charge session-id marker))]
+        (if (= "suspended" (:stopReason result))
+          (suspend/release-turn-marker! store session-id)
+          (do (queue/finish-parked! session-id result)
+              (store/clear-turn-marker! store session-id)))
         result))))
 
+(defn- drive-parked!
+  "Resumes the session's parked turn at most once. The session's in-flight
+   reservation is the claim every driver takes (sweep, login wake, boot resume,
+   queue tick, direct input), and the marker is read again under it, so a
+   driver that lost the race finds no parked marker. trigger-for returns why
+   the marker is due, or nil."
+  [store session-id now trigger-for]
+  (when (store/mark-in-flight! store session-id)
+    (try
+      (let [marker (store/get-turn-marker store session-id)]
+        (cond
+          (not (true? (:suspended marker))) nil
+
+          (true? (:cancelled marker))
+          (do (store/clear-turn-marker! store session-id)
+              (queue/finish-parked! session-id (cancellation/cancelled-result))
+              nil)
+
+          :else
+          (when-let [trigger (trigger-for marker)]
+            (resume-suspended! store session-id marker now trigger)
+            true)))
+      (finally
+        (store/clear-in-flight! store session-id)
+        (cancellation/discard-pending! session-id)))))
+
+(defn wake-on-login!
+  "Resumes the session's parked turn now if a fresh login cleared what it parked
+   on. Input arriving after a login calls this rather than wait for the sweep,
+   which a process without the turn worker never runs."
+  [store session-id]
+  (when (and (store/parked? store session-id)
+             (login-due? session-id (store/get-turn-marker store session-id)))
+    (drive-parked! store session-id (clock nil)
+                   #(when (login-due? session-id %) :login))))
+
 (defn sweep-weather!
-  "Re-drive suspended turns whose :retry-at has passed. Posts one attention
-   notice when a park exceeds :turn :suspended-attention-ms."
+  "Re-drive suspended turns whose :retry-at has passed or whose provider has a
+   fresh login. Posts one attention notice when a park exceeds
+   :turn :suspended-attention-ms."
   [{:keys [session-store cfg now trigger]
     :or   {trigger :sweep}}]
   (when session-store
     (let [now*         (clock now)
-          attention-ms (or (get-in cfg [:turn :suspended-attention-ms]) default-attention-ms)]
+          attention-ms (or (get-in cfg [:turn :suspended-attention-ms]) default-attention-ms)
+          trigger-for  (fn [session-id marker]
+                         (cond (retry-due? marker now*)        trigger
+                               (login-due? session-id marker) :login))]
       ;; Orphaned markers only: a session whose turn is in flight is already
       ;; being driven — by the turn queue after boot resume handed it over, or
       ;; by a previous tick that is still running — and must not be driven a
@@ -183,12 +265,14 @@
         ;; Per record: one marker that throws (bad :retry-at, a resume failure)
         ;; must not stop the sweep from reaching the records after it.
         (try
-          (when (attention-due? marker now* attention-ms)
-            (post-attention! session-store session-id marker cfg now*))
-          (when (retry-due? marker now*)
-            (resume-suspended! session-store session-id
-                               (or (store/get-turn-marker session-store session-id) marker)
-                               now* trigger))
+          (when (or (true? (:cancelled marker))
+                    (attention-due? marker now* attention-ms)
+                    (trigger-for session-id marker))
+            (drive-parked! session-store session-id now*
+                           (fn [marker]
+                             (when (attention-due? marker now* attention-ms)
+                               (post-attention! session-store session-id marker cfg now*))
+                             (trigger-for session-id marker))))
           (catch Exception e
             (log/error :turn/sweep-record-failed
                        :session-id (str session-id)

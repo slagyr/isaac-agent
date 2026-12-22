@@ -768,12 +768,20 @@ it. Unknown slash commands from autonomous origins still run as ordinary turns.
 `config:bridge.suspend-timeout-ms` (default 15000) bounds how long a clean
 shutdown waits for an in-flight turn to reach a cooperative cancel point
 before it's forced. A **suspended** turn is different from a **cancelled**
-one: cancellation (any channel — Ctrl-C, an ACP cancel) deletes the turn
-marker outright ("stop, don't come back"), while suspension — on shutdown,
-or on "weather" (a provider wall, an auth failure, a mid-stream stall, or :server-error (HTTP 500 or a Responses failure with server_error/no code)) —
-preserves the marker with a reason and, for weather, a `retry-at`, so a
-scheduler sweep resumes it automatically once conditions clear. Repeated
-weather suspensions on the same turn are normal, not failures.
+one: cancellation closes a parked turn's record as `cancelled` ("stop, don't
+come back"). Ctrl-C and ACP cancel remove its marker; `isaac sessions cancel`
+stamps the marker so the next sweep or boot can remove it without resuming.
+Suspension — on shutdown or on provider "weather" (a wall, an auth failure, a
+mid-stream stall, or a server error) — preserves the marker with a reason and,
+for weather, a `retry-at`, so a scheduler sweep resumes it automatically once
+conditions clear. Repeated
+weather suspensions on the same turn are normal, not failures. New input to a
+parked session waits and runs after the parked turn.
+
+`isaac auth login` for the provider a turn parked on wakes it without waiting
+for `retry-at`: the next sweep (within 10 seconds) or the next message to that
+session resumes it. A session switched to another provider since then keeps its
+`retry-at`, because the old provider's login doesn't help it.
 
 ### Troubleshooting
 

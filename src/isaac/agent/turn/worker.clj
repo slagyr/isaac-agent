@@ -27,6 +27,10 @@
 ;; being busy.
 (def default-sweep-tick-ms 10000)
 
+(def default-expire-tick-ms
+  "How often stored replies past their TTL are dropped (queue/expire-replies!)."
+  3600000)
+
 (defonce ^:private tick-state* (atom :idle))
 (defonce ^:private running-scheduler* (atom nil))
 
@@ -131,7 +135,7 @@
   (let [ss (:session-store charge)
         session-key (:session-key charge)]
     (if (or (:address-busy? charge)
-            (and session-key (not (store/mark-in-flight! ss session-key))))
+            (and session-key (not (store/claim-unparked! ss session-key))))
       (do (when-let [id (:held-id charge)]
             (queue/transition-turn! id #{:queued :held :waiting-session :running} {:state :held}))
           {:held true})
@@ -185,8 +189,13 @@
         (queue/transition-turn! id #{:running} (cond-> {:state (if (= "suspended" (:stopReason result)) :suspended :finished)
                                         :outcome (if (:error result) :error :ok)}
                                  (not= id (:id record)) (assoc :merged-into (:id record))
+                                 (and (= id (:id record)) (nil? (:comm admitted))) (merge (queue/reply-attrs result))
                                  (:error result) (assoc :reason (or (:message result) (name (:error result))))))
         (queue/forget-live-comm! id)))
+    ;; A cancel can land after the turn parks and before its record says so.
+    (when (and (= "suspended" (:stopReason result))
+               (not (store/parked? (:session-store admitted) (:session-key admitted))))
+      (queue/finish-parked! (:session-key admitted) (bridge-cancel/cancelled-result)))
     ;; Keep the reservation through bookkeeping so a nested wake cannot
     ;; reclaim this record before it reaches :finished.
     (when (:session-reserved? admitted)
@@ -320,10 +329,14 @@
   (let [records (queue/list-held)
         waiting-sessions (distinct (map :session (filter #(= :waiting-session (:state %)) records)))
         waiting-ids (set (mapcat #(map :id (mapcat identity (queue/waiting-groups %))) waiting-sessions))]
-    (doseq [record (concat (remove #(or (contains? waiting-ids (:id %))
-                                         (= :subagent (get-in % [:origin :kind]))) records)
-                           (filter #(and (not (contains? waiting-ids (:id %)))
-                                         (= :subagent (get-in % [:origin :kind]))) records))]
+    ;; A boot resume is a continuation, not fresh input. It must also outrank
+    ;; requests a previous tick already moved out of :waiting-session.
+    (doseq [record (->> records
+                        (remove #(contains? waiting-ids (:id %)))
+                        (sort-by #(case (get-in % [:origin :kind])
+                                    :resume 0
+                                    :subagent 2
+                                    1)))]
       (when (or (nil? (:due-at record))
                 (not (.isBefore ^java.time.Instant now (java.time.Instant/parse (:due-at record)))))
         (claim-and-start! record now)))
@@ -389,14 +402,23 @@
   ([] (sweep-tick! {}))
   ([{:keys [now]}]
    (when-let [session-store (or (nexus/get-in [:sessions :store]) (store/registered-store))]
-     (weather/sweep-weather! {:session-store session-store
-                              :cfg           (or (loader/snapshot "weather sweep — re-drive parked turns") {})
-                              :now           (or now (memory/now))
-                              :trigger       :sweep}))))
+     (binding [queue/*root* (or queue/*root* (nexus/get :root) (loader/root))]
+       (weather/sweep-weather! {:session-store session-store
+                                :cfg           (or (loader/snapshot "weather sweep — re-drive parked turns") {})
+                                :now           (or now (memory/now))
+                                :trigger       :sweep}))
+     ;; Input that waited behind a turn this sweep resumed can run now.
+     (wake!))))
+
+(defn expire-tick!
+  "One retention pass: drop stored replies older than queue/reply-ttl-ms."
+  ([] (expire-tick! {}))
+  ([{:keys [now]}]
+   (queue/expire-replies! (or now (memory/now)))))
 
 (defn start!
-  [{:keys [tick-ms sweep-tick-ms]
-    :or   {tick-ms default-tick-ms sweep-tick-ms default-sweep-tick-ms}}]
+  [{:keys [tick-ms sweep-tick-ms expire-tick-ms]
+    :or   {tick-ms default-tick-ms sweep-tick-ms default-sweep-tick-ms expire-tick-ms default-expire-tick-ms}}]
   (let [shared-scheduler (or (nexus/get :scheduler)
                              (throw (ex-info "turn queue worker requires :scheduler in isaac.foundation.nexus" {})))]
     (scheduler/schedule! shared-scheduler
@@ -407,16 +429,23 @@
                          {:id      :turn/sweep-weather
                           :trigger {:kind :interval :ms sweep-tick-ms}
                           :handler (fn [_] (sweep-tick! {}))})
+    (scheduler/schedule! shared-scheduler
+                         {:id      :turn/expire-replies
+                          :trigger {:kind :interval :ms expire-tick-ms}
+                          :handler (fn [_] (expire-tick! {}))})
     (pool/set-wake-hook! tick!)
     (reset! running-scheduler* shared-scheduler)
     {:scheduler      shared-scheduler
      :task-id        :turn.queue/tick
-     :sweep-task-id  :turn/sweep-weather}))
+     :sweep-task-id  :turn/sweep-weather
+     :expire-task-id :turn/expire-replies}))
 
-(defn stop! [{:keys [scheduler task-id sweep-task-id]}]
+(defn stop! [{:keys [scheduler task-id sweep-task-id expire-task-id]}]
   (when scheduler
     (compare-and-set! running-scheduler* scheduler nil)
     (scheduler/cancel! scheduler task-id)
     (when sweep-task-id
       (scheduler/cancel! scheduler sweep-task-id))
+    (when expire-task-id
+      (scheduler/cancel! scheduler expire-task-id))
     (pool/set-wake-hook! nil)))

@@ -27,7 +27,8 @@
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.tool.builtin :as builtin]
     [isaac.agent.tool.memory :as memory]
-    [isaac.agent.tool.registry :as tool-registry])
+    [isaac.agent.tool.registry :as tool-registry]
+    [isaac.agent.turn.queue :as turn-queue])
   (:import
     (java.time.format DateTimeFormatter)
     (java.time ZoneOffset)))
@@ -330,12 +331,19 @@
 (defn- run-delete [opts session-id]
   (if (str/blank? session-id)
     (do (println "Usage: isaac sessions delete <session-id>") 1)
-    (let [{session-store :store} (install-cli! opts)]
+    (let [{session-store :store root :root} (install-cli! opts)
+          session (store/get-session session-store session-id)]
       (if (store/delete-session! session-store session-id)
-        (do (println (str "deleted: " session-id)) 0)
+        (do
+          ;; The session's turn records may hold stored replies, a second
+          ;; copy of its transcript; they go with it.
+          (binding [turn-queue/*root* root]
+            (turn-queue/clear-session-replies! (:id session)))
+          (println (str "deleted: " session-id))
+          0)
         (do (println (str "session not found: " session-id)) 1)))))
 
-(defn- cancel-session! [session-store session-id]
+(defn- cancel-session! [root session-store session-id]
   (when-let [result (store/request-cancel! session-store session-id)]
     ;; The local CLI may not share the server's process. The marker is the
     ;; durable signal; when embedded, also interrupt its active tool hooks now.
@@ -343,6 +351,11 @@
                (= (.pid (java.lang.ProcessHandle/current))
                   (:pid (store/running-turn-entry session-store session-id))))
       (cancellation/cancel! session-id))
+    ;; The stamped marker stays for the server to drop; the parked record is
+    ;; closed here so nothing waits on it meanwhile.
+    (when (true? (:suspended (store/get-turn-marker session-store session-id)))
+      (binding [turn-queue/*root* root]
+        (turn-queue/finish-parked! session-id (cancellation/cancelled-result))))
     result))
 
 (defn- child-sessions [session-store parent]
@@ -357,9 +370,9 @@
                                   ""
                                   "Stamp :cancelled on the session's in-progress turn marker. Fire-and-forget."])) 1)
     :else
-    (let [{session-store :store} (install-cli! opts)
+    (let [{session-store :store root :root} (install-cli! opts)
           result (when (store/get-session session-store session-id)
-                   (cancel-session! session-store session-id))]
+                   (cancel-session! root session-store session-id))]
       (cond
         (nil? (store/get-session session-store session-id))
         (do (println (str "session not found: " session-id)) 1)
@@ -367,7 +380,7 @@
         result
         (do
           (doseq [child (child-sessions session-store session-id)]
-            (cancel-session! session-store child))
+            (cancel-session! root session-store child))
           ;; :unreadable is a turn that was moved aside, not stamped. Saying
           ;; "cancelled" for it tells the operator a stamp happened.
           (println (str (if (= :unreadable (:ended result))

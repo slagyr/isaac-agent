@@ -7,8 +7,8 @@
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.resource-pool :as pool]
+    [isaac.agent.bridge.cancellation :as cancellation]
     [isaac.agent.drive.observer :as observer]
-
     [isaac.agent.session.store.impl-common :as store-common]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.turn.queue :as queue])
@@ -92,10 +92,11 @@
    in place, by resume-interrupted-turns! itself; this is for the case a
    marker exists so resume-marker! takes this path instead. Closed by
    enqueue-resume-turn! so `isaac turns` never shows it as a ghost running
-   turn (isaac-ziqg)."
+   turn (isaac-ziqg). A weather-parked queued record (queue/parked?) is the
+   one a weather-marker resume replaces, so it is closed the same way."
   [session-id]
   (->> (queue/all-turns)
-       (filter #(and (= session-id (:session %)) (= :running (:state %))))
+       (filter #(and (= session-id (:session %)) (or (= :running (:state %)) (queue/parked? %))))
        (sort-by :created-at)
        last))
 
@@ -171,6 +172,36 @@
     (when-let [instance (pool/resolve cfg pool)]
       (pool/release-all! [{:resource-pool instance :release-id release-id}]))))
 
+(defn- resume-parked!
+  "Hands a due parked turn to the queue. It takes the session's reservation and
+   reads the marker again under it, as the weather sweep does, so a sweep
+   already running can't drive the same turn."
+  [{:keys [session-store root cfg now-ms] :as opts} session-id]
+  (if (store/mark-in-flight! session-store session-id)
+    (try
+      (let [marker (store/get-turn-marker session-store session-id)]
+        (cond
+          (not (store/parked-marker? marker)) {:dropped 1}
+          (or (nil? (:retry-at marker))
+              (< now-ms (instant->epoch-ms (:retry-at marker)))) {:deferred 1}
+          :else
+          (do
+            (log/info :turn/resumed
+                      :session session-id
+                      :trigger :boot
+                      :suspended-ms (when-let [at (:suspended-at marker)]
+                                      (- now-ms (instant->epoch-ms at))))
+            (repair-transcript! session-store cfg session-id)
+            (try
+              (if (enqueue-resume-turn! opts session-id marker)
+                {:requeued 1}
+                {:dropped 1})
+              (finally
+                (clear-marker! session-store root session-id))))))
+      (finally
+        (store/clear-in-flight! session-store session-id)))
+    {:deferred 1}))
+
 (defn- resume-marker!
   [{:keys [session-store root cfg window-ms now-ms] :as opts} marker]
   (let [session-id (or (:session-id marker) (get marker "session-id"))]
@@ -178,6 +209,9 @@
       (true? (:cancelled marker))
       (do
         (clear-marker! session-store root session-id)
+        (when (true? (:suspended marker))
+          (binding [queue/*root* root]
+            (queue/finish-parked! session-id (cancellation/cancelled-result))))
         {:dropped 1})
 
       (comm-stale? marker window-ms now-ms)
@@ -197,19 +231,7 @@
 
       (and (true? (:suspended marker))
            (:retry-at marker))
-      (do
-        (log/info :turn/resumed
-                  :session session-id
-                  :trigger :boot
-                  :suspended-ms (when-let [at (:suspended-at marker)]
-                                  (- now-ms (instant->epoch-ms at))))
-        (repair-transcript! session-store cfg session-id)
-        (try
-          (if (enqueue-resume-turn! opts session-id marker)
-            {:requeued 1}
-            {:dropped 1})
-          (finally
-            (clear-marker! session-store root session-id))))
+      (resume-parked! opts session-id)
 
       :else
       (do
@@ -236,6 +258,36 @@
           (queue/transition-turn! (:id record) #{:running :suspended}
                                   {:state :finished :outcome :failed}))))))
 
+(def orphaned-suspended-age-ms
+  "Grace period for records without a live weather park: thirty minutes."
+  (* 30 60 1000))
+
+(defn- old-suspended? [record now-ms]
+  (when-let [created (try (some-> (:created-at record) instant->epoch-ms)
+                          (catch Exception _ nil))]
+    (> (- now-ms created) orphaned-suspended-age-ms)))
+
+(defn sweep-orphaned-suspended!
+  "At boot, close stale parked queue records not owned by a live weather marker.
+   A marker owns only the newest parked record in its session. Returns the
+   number repaired; a second pass leaves finished records untouched."
+  [root markers now]
+  (binding [queue/*root* root]
+    (let [now-ms (instant->epoch-ms now)
+          owned  (->> markers
+                      (filter :suspended)
+                      (keep (fn [marker]
+                              (some-> (queue/parked-record (or (:session-id marker) (:session marker))) :id)))
+                      set)]
+      (->> (queue/all-turns)
+           (filter #(and (queue/parked? %)
+                         (old-suspended? % now-ms)
+                         (not (contains? owned (:id %)))))
+           (keep #(queue/transition-turn! (:id %) #{:suspended}
+                                          {:state :finished :outcome :interrupted
+                                           :reason :orphaned-suspended}))
+           count))))
+
 (defn resume-interrupted-turns!
   [{:keys [session-store root now cfg resume-window-ms]
     :or   {resume-window-ms default-resume-window-ms}}]
@@ -254,6 +306,7 @@
                     :cfg           cfg
                     :window-ms     window-ms
                     :now-ms        now-ms}
+        _          (sweep-orphaned-suspended! root markers now-ms)
         ;; A process can die after claiming a request but before creating a
         ;; session marker. Requeue that exact record for the normal worker.
         _          (binding [queue/*root* root]

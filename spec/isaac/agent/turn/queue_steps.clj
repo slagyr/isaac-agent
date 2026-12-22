@@ -94,6 +94,18 @@
                 (worker/tick! {:now now})
                 (worker/await-idle!)))))))))
 
+(defn stored-replies-expired-at [iso]
+  (let [now (parse-iso iso)]
+    (with-feature-fs
+      (fn []
+        (binding [queue/*root* (root-dir)
+                  memory/*now* now]
+          (worker/expire-tick! {:now now}))))))
+
+(defwhen "stored replies are expired at {s:string}"
+  isaac.agent.turn.queue-steps/stored-replies-expired-at
+  "Runs one reply retention pass against the feature's filesystem and fixed clock.")
+
 (defn running-child-queue-starts-at [iso]
   (ensure-wake-hook!)
   (let [now (parse-iso iso)]

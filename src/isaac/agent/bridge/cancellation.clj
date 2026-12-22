@@ -2,7 +2,8 @@
   (:require
     [clojure.string :as str]
     [isaac.foundation.logger :as log]
-    [isaac.agent.session.store.spi :as store]))
+    [isaac.agent.session.store.spi :as store]
+    [isaac.agent.turn.queue :as queue]))
 
 ;; region ----- State -----
 
@@ -101,8 +102,10 @@
       nil))
   nil)
 
-(defn cancel!
-  "Cancels the session's running turn. With no turn running, the cancel is kept
+(defn interrupt!
+  "Stops the session's running turn. A graceful shutdown uses this and not
+   cancel!, so a parked turn it catches mid-resume stays parked for the next
+   boot. With no turn running, the cancel is kept
    only for a turn that is admitted (in flight) or requested (expect-turn!), and
    the next begin-turn! adopts it. Otherwise it is a logged no-op and leaves
    nothing behind for a later turn."
@@ -117,11 +120,6 @@
         (try
           (hook)
           (catch Exception _ nil)))
-      (try
-        (when-let [ss (store/registered-store)]
-          (when (true? (:suspended (store/get-turn-marker ss session-key)))
-            (store/clear-turn-marker! ss session-key)))
-        (catch Exception _ nil))
       (cond
         running?
         (log/info :bridge/cancel-applied :session session-key :hooks (count hooks))
@@ -137,5 +135,27 @@
                               state)))
             (log/info :bridge/cancel-noop :session session-key :hooks 0)))
       true)))
+
+(defn- cancel-parked!
+  "Ends a parked turn for good. Marker first: process-record! looks for the
+   marker after it writes :suspended, so whichever side is second closes the
+   record."
+  [session-key]
+  (try
+    (when-let [ss (store/registered-store)]
+      (when (true? (:suspended (store/get-turn-marker ss session-key)))
+        (store/clear-turn-marker! ss session-key)
+        (queue/finish-parked! session-key (cancelled-result))))
+    (catch Exception e
+      (log/warn :bridge/cancel-parked-failed :session session-key :message (.getMessage e)))))
+
+(defn cancel!
+  "Cancels the session's running turn (see interrupt!) and any parked one, whose
+   record closes as cancelled and never resumes."
+  [session-key]
+  (when session-key
+    (let [cancelled (interrupt! session-key)]
+      (cancel-parked! session-key)
+      cancelled)))
 
 ;; endregion ^^^^^ Public API ^^^^^

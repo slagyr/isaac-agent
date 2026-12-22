@@ -16,6 +16,9 @@
   (list-turns [store])
   (update-turn! [store id attrs])
   (transition-turn! [store id from-states attrs])
+  (swap-turn! [store id f]
+    "Replaces a record with (f record) under the store's lock. When f returns
+     nil the record is left as it was. Returns the written record or nil.")
   (claim! [store id]))
 
 (defn- write-edn [record]
@@ -122,6 +125,12 @@
         (when-let [record (read-turn this id)]
           (when (if (set? from-states) (contains? from-states (:state record)) (from-states record))
             (update-turn! this id attrs))))))
+  (swap-turn! [this id f]
+    (with-turn-lock root (os-lock? fs root)
+      (fn []
+        (when-let [updated (some-> (read-turn this id) f)]
+          (fs/spit fs (path root id) (write-edn updated))
+          updated))))
   (claim! [this id]
     (transition-turn! this id #{:queued :held :waiting-session}
                       {:state :running :started-at (str (memory/now))})))
@@ -144,6 +153,11 @@
       (when (read-turn this id)
         (swap! state update id merge attrs)
         (read-turn this id))))
+  (swap-turn! [this id f]
+    (locking state
+      (when-let [updated (some-> (read-turn this id) f)]
+        (swap! state assoc id updated)
+        updated)))
   (transition-turn! [this id from-states attrs]
     (locking state
       (when-let [record (read-turn this id)]

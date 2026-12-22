@@ -5,7 +5,9 @@
     [isaac.agent.config.defaults :as defaults]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log])
-  (:import (java.time Instant)))
+  (:import
+    (java.security MessageDigest)
+    (java.time Instant)))
 
 (def default-provider-retry-after-ms 1800000)
 (def default-provider-auth-retry-ms 300000)
@@ -199,6 +201,17 @@
 (defn- credential-identity [auth provider]
   (when auth
     (get auth (keyword provider))))
+
+(defn credential-mark
+  "A digest of the provider's stored credential, or nil when none is stored.
+   A parked turn's marker keeps it to notice a later login: the marker outlives
+   the process, and the tokens themselves must not be copied into it."
+  [provider opts]
+  (when-let [credential (credential-identity (stored-credential opts) provider)]
+    (->> (.digest (MessageDigest/getInstance "SHA-256")
+                  (.getBytes (pr-str (into (sorted-map) credential)) "UTF-8"))
+         (map #(format "%02x" %))
+         (apply str))))
 
 (defn- credential-changed?
   "True when the provider's stored tokens are no longer the ones the wall was

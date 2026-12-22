@@ -1,7 +1,7 @@
 (ns isaac.agent.turn.worker-spec
   (:require
     [isaac.agent.bridge.core :as bridge]
-    [isaac.agent.comm.registry]
+    [isaac.agent.comm.registry :as comm-registry]
     [isaac.agent.charge :as charge]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.drive.weather :as weather]
@@ -667,7 +667,8 @@
               (sut/wake!))
             (should= 1 @ticks)
             (should= [{:id :turn.queue/tick :trigger {:kind :interval :ms 10000}}
-                      {:id :turn/sweep-weather :trigger {:kind :interval :ms 10000}}]
+                      {:id :turn/sweep-weather :trigger {:kind :interval :ms 10000}}
+                      {:id :turn/expire-replies :trigger {:kind :interval :ms 3600000}}]
                      (mapv #(select-keys % [:id :trigger]) (scheduler/list-tasks sched)))
             (sut/stop! handle)
             (with-redefs [sut/tick! (fn [] (throw (ex-info "stopped worker ticked" {})))]
@@ -676,6 +677,23 @@
           (finally
             (scheduler/stop! sched)
             (pool/set-wake-hook! nil))))))
+
+  (it "runs a stored-reply retention pass on its expire task"
+    (nexus/-with-nexus {}
+      (let [sched (-> (scheduler/create {:clock (fn [] (Instant/parse "2026-03-01T14:00:00Z"))})
+                      scheduler/start!)
+            passes (atom [])]
+        (try
+          (nexus/register! [:scheduler] sched)
+          (let [handle (sut/start! {})
+                task   (first (filter #(= :turn/expire-replies (:id %)) (scheduler/list-tasks sched)))]
+            (with-redefs [sut/expire-tick! (fn [opts] (swap! passes conj opts))]
+              ((:handler task) {}))
+            (sut/stop! handle))
+          (finally
+            (scheduler/stop! sched)
+            (pool/set-wake-hook! nil)))
+        (should= [{}] @passes))))
 
   (it "sweeps weather on its own tick"
     (let [swept (atom [])
@@ -793,3 +811,123 @@
         (sut/tick! {:now (Instant/parse "2026-03-01T18:00:00Z")})
         (await-settled! "prompt"))
       (should= :prompt (:comm (first @seen))))))
+
+;; The bound decided in experiments/turn-reply-persist (32 KiB of text).
+(def ^:private reply-limit 32768)
+
+;; Simulates a restart: the process-local live comm is gone, then the worker
+;; wakes the record and its turn ends with result.
+(defn- restart-and-wake! [id result]
+  (queue/forget-live-comm! id)
+  (let [seen (atom [])]
+    (with-redefs [bridge/dispatch! (fn [charge] (swap! seen conj charge) result)]
+      (sut/tick! {:now (Instant/parse "2026-03-01T04:30:00Z")})
+      (await-settled! id))
+    @seen))
+
+(describe "turn.worker final reply on the record"
+  ;; A queued turn's live comm is process-local (queue/live-comm). After a
+  ;; restart it is gone and the woken turn ends comm-less, so the record is
+  ;; the only place a later reader (a cron tick) can find the reply.
+  (helper/with-captured-logs)
+  (around [example]
+    (nexus/-with-nexus {:root "/test/isaac" :fs (fs/mem-fs)}
+      (with-redefs [store/mark-in-flight! (fn [_ _] true)
+                    store/clear-in-flight! (fn [_ _] nil)
+                    pool/resolve-submitted (fn [_ _] {:resource-pools []})]
+        (example))))
+
+  (it "stores the final reply on a queued turn that wakes after a restart"
+    (queue/enqueue! {:id "watch-1" :session "watch" :input "Report the watch."
+                     :origin {:kind :cron :name "watch-report"} :comm :cron-comm
+                     :state :waiting-session :reason :waiting-session})
+    (let [seen (restart-and-wake! "watch-1" {:content "Dawn watch clear."})
+          record (queue/read-held "watch-1")]
+      (should-be-nil (:comm (first seen)))
+      (should= :finished (:state record))
+      (should= :ok (:outcome record))
+      (should= "Dawn watch clear." (:reply record))
+      (should-not-contain :reply-truncated? record)))
+
+  (it "reads a normalized provider response's text"
+    (queue/enqueue! {:id "watch-2" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-2" {:response {:content "Fog on the bar."}})
+    (should= "Fog on the bar." (:reply (queue/read-held "watch-2"))))
+
+  (it "bounds a runaway reply and says it was cut"
+    (queue/enqueue! {:id "watch-3" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-3" {:content (apply str (repeat (+ reply-limit 5) "x"))})
+    (let [record (queue/read-held "watch-3")]
+      (should= reply-limit (count (:reply record)))
+      (should= true (:reply-truncated? record))
+      (should= (+ reply-limit 5) (:reply-chars record))))
+
+  (it "keeps a reply of exactly the bound whole"
+    (queue/enqueue! {:id "watch-4" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-4" {:content (apply str (repeat reply-limit "y"))})
+    (let [record (queue/read-held "watch-4")]
+      (should= reply-limit (count (:reply record)))
+      (should-not-contain :reply-truncated? record)
+      (should-not-contain :reply-chars record)))
+
+  (it "stores no reply for a turn that ended in error"
+    (queue/enqueue! {:id "watch-5" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-5" {:error :llm-error :message "context length exceeded" :content "partial"})
+    (let [record (queue/read-held "watch-5")]
+      (should= :error (:outcome record))
+      (should-not-contain :reply record)))
+
+  (it "stores no reply for a turn with no assistant text"
+    (queue/enqueue! {:id "watch-6" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-6" {:content "  \n "})
+    (let [record (queue/read-held "watch-6")]
+      (should= :ok (:outcome record))
+      (should-not-contain :reply record)))
+
+  (it "stores no reply when the content is not text"
+    (queue/enqueue! {:id "watch-8" :session "watch" :input "Report." :state :queued})
+    (restart-and-wake! "watch-8" {:content [{:type "text" :text "blocks"}]})
+    (let [record (queue/read-held "watch-8")]
+      (should= :finished (:state record))
+      (should= :ok (:outcome record))
+      (should-not-contain :reply record)))
+
+  (it "stores no reply for a turn parked as suspended"
+    (queue/enqueue! {:id "watch-7" :session "watch" :input "Report." :state :queued})
+    (with-redefs [store/parked? (let [asked (atom -1)] (fn [_ _] (pos? (swap! asked inc))))]
+      (restart-and-wake! "watch-7" {:stopReason "suspended" :content "half a report"}))
+    (let [record (queue/read-held "watch-7")]
+      (should= :suspended (:state record))
+      (should-not-contain :reply record)))
+
+  ;; experiments/turn-reply-retention: a comm that was present already got
+  ;; the reply through on-turn-end, so no second copy is written.
+  (it "stores no reply when the turn woke on its live comm"
+    (queue/enqueue! {:id "watch-9" :session "watch" :input "Report." :comm :cron-comm
+                     :state :waiting-session :reason :waiting-session})
+    (let [seen (atom [])]
+      (with-redefs [bridge/dispatch! (fn [charge] (swap! seen conj charge) {:content "Dawn watch clear."})]
+        (sut/tick! {:now (Instant/parse "2026-03-01T04:30:00Z")})
+        (await-settled! "watch-9"))
+      (should= :cron-comm (:comm (first @seen)))
+      (should= :finished (:state (queue/read-held "watch-9")))
+      (should-not-contain :reply (queue/read-held "watch-9"))))
+
+  (it "stores no reply when the session has an attached comm"
+    (queue/enqueue! {:id "watch-10" :session "watch" :input "Report." :state :queued})
+    (with-redefs [comm-registry/attached-comm (fn [k] (when (= "watch" k) :discord))]
+      (restart-and-wake! "watch-10" {:content "Dawn watch clear."}))
+    (should= :finished (:state (queue/read-held "watch-10")))
+    (should-not-contain :reply (queue/read-held "watch-10")))
+
+  (it "stores the reply on the merged record only; members point at it"
+    (queue/enqueue! {:id "c-1" :session "watch" :input "one" :state :waiting-session
+                     :coalesce-key "w" :created-at "2026-03-01T04:00:01Z"})
+    (queue/enqueue! {:id "c-2" :session "watch" :input "two" :state :waiting-session
+                     :coalesce-key "w" :created-at "2026-03-01T04:00:02Z"})
+    (with-redefs [bridge/dispatch! (fn [_] {:content "Both answered."})]
+      (sut/tick! {:now (Instant/parse "2026-03-01T04:30:00Z")})
+      (sut/await-idle!))
+    (should= "Both answered." (:reply (queue/read-held "c-1")))
+    (should= "c-1" (:merged-into (queue/read-held "c-2")))
+    (should-not-contain :reply (queue/read-held "c-2"))))

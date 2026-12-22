@@ -981,6 +981,14 @@
          :message  (or (:message result) (:message raw))}))))
 
 
+(defn- resuming-turn?
+  "True while the running turn carries on an interrupted one: a boot resume, or
+   a weather resume, which keeps the suspended marker until it ends. Its reply
+   belongs to the original request, so later input waits for its own turn."
+  [ctx session-key]
+  (or (= :resume (get-in ctx [:charge :origin :kind]))
+      (true? (some-> (:session-store ctx) (store/get-turn-marker session-key) :suspended))))
+
 (defn- absorb-waiting! [ctx session-key request & [before-append!]]
   (let [{:keys [charge]} ctx
         mode (or (get-in charge [:crew-cfg :mid-turn-input]) :join)
@@ -988,7 +996,8 @@
         records (binding [turn-queue/*root* root]
                   (->> (turn-queue/waiting-groups session-key)
                        (mapcat identity)
-                       (filter #(or (= :join mode) (= :subagent (get-in % [:origin :kind]))))))
+                       (filter #(or (and (= :join mode) (not (resuming-turn? ctx session-key)))
+                                     (= :subagent (get-in % [:origin :kind]))))))
         absorbed (binding [turn-queue/*root* root]
                    (keep (fn [record]
                            (when-let [claimed (turn-queue/claim! (:id record))]
@@ -1412,6 +1421,8 @@
                                                                     {:cfg      config
                                                                      :provider provider-name
                                                                      :model    model
+                                                                     :routed   (some-> (:provider charge) api/display-name)
+                                                                     :credential-store (wall-store ctx)
                                                                      :now      (turn-now)
                                                                      :model-override (:model-override charge)
                                                                      :observers (or (:observer-refs charge) (:observers charge))

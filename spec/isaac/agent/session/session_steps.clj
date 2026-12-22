@@ -2892,6 +2892,9 @@
           (fn []
             (weather/sweep-weather! {:session-store store :cfg cfg :now now :trigger :sweep})))))))
 
+(defn resume-sweep-starts-at [iso]
+  (g/assoc! :turn-future (future (resume-sweep-runs-at iso))))
+
 (defn isaac-edn-file-changes [path table]
   (ffs/isaac-edn-file-exists path table)
   (notify-config-change! path)
@@ -2928,6 +2931,10 @@
 (defwhen #"the resume sweep runs at \"([^\"]+)\""
   isaac.agent.session.session-steps/resume-sweep-runs-at
   "Invokes the weather resume sweep once with a fixed clock.")
+
+(defwhen #"the resume sweep starts at \"([^\"]+)\""
+  isaac.agent.session.session-steps/resume-sweep-starts-at
+  "Starts the real weather sweep with a fixed clock; the turn-end step awaits it.")
 
 (defwhen #"the isaac EDN file \"([^\"]+)\" changes to:"
   isaac.agent.session.session-steps/isaac-edn-file-changes

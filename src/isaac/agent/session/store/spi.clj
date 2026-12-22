@@ -99,6 +99,27 @@
 (defn in-flight? [store session-id]
   (contains? (get-in @in-flight* [store :sessions] {}) (name->id session-id)))
 
+(defn parked-marker?
+  "A marker that holds its session for an interrupted turn. A cancelled one
+   holds nothing: its turn never resumes."
+  [marker]
+  (and (true? (:suspended marker)) (not (true? (:cancelled marker)))))
+
+(defn parked?
+  "True while a parked turn holds the session."
+  [store session-id]
+  (and (satisfies? SessionStore store)
+       (parked-marker? (get-turn-marker store session-id))))
+
+(defn claim-unparked!
+  "Reserves the session for new input. Refused while a parked turn holds it.
+   The marker is read under the reservation: a turn parks before it releases
+   the session, so a check made first could miss the park."
+  [store session-id]
+  (and (mark-in-flight! store session-id)
+       (or (not (parked? store session-id))
+           (do (clear-in-flight! store session-id) false))))
+
 (defn running-turn?
   "Operator-visible activity, including a turn owned by another process.
    The local reservation remains separate: only the owning process can release it."

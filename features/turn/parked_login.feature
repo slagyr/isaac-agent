@@ -37,7 +37,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | state      | :queued                        |
       | created-at | 2026-04-21T09:59:00Z           |
 
-  @wip
   Scenario: a login wakes the parked turn before its retry time, and waiting input runs after it
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model        |
@@ -63,7 +62,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | level | event         | session | trigger |
       | :info | :turn/resumed | harbor  | :login  |
 
-  @wip
   Scenario: a message sent after the login does not wait for the sweep
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model        |
@@ -80,7 +78,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | -2     | message | user         | Status report?    |
       | -1     | message | assistant    | Aye, Cordelia.    |
 
-  @wip
   Scenario: a message sent after the login does not overtake one already waiting
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model        |
@@ -101,7 +98,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | -2     | message | user         | And the tide?     |
       | -1     | message | assistant    | High at noon.     |
 
-  @wip
   Scenario: tokens rewritten unchanged leave the turn parked
     Given the stored oauth tokens for "chatgpt" are replaced by a fresh login
     And the following model responses are queued:
@@ -117,7 +113,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | event         |
       | :turn/resumed |
 
-  @wip
   Scenario: a login on the old provider does not wake a turn moved to another one
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model        |
@@ -141,7 +136,6 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | state | :finished         | its own retry time still wakes it |
       | reply | Dawn watch clear. |                                   |
 
-  @wip
   Scenario: a turn woken by a login is not driven again by the sweep, a boot resume or the queue
     Given the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path  | value  | #comment                              |

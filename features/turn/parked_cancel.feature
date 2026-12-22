@@ -22,7 +22,6 @@ Feature: Cancelling a parked turn ends it for good (isaac-27hr)
       | http-error | 429    | 60          |                | echo  |
       | text       |        |             | Aye, Cordelia. | echo  |
 
-  @wip
   Scenario: cancelling a parked turn closes its record as cancelled
     When the turn queue ticks at "2026-04-21T10:00:00Z"
     And the turn is cancelled on session "harbor"
@@ -34,7 +33,6 @@ Feature: Cancelling a parked turn ends it for good (isaac-27hr)
     And the isaac file "turns/dawn-1.edn" does not contain ":reply"
     And no turn marker exists for session "harbor"
 
-  @wip
   Scenario: sessions cancel closes a parked turn's record too
     When the turn queue ticks at "2026-04-21T10:00:00Z"
     And isaac is run with "sessions cancel harbor"
@@ -48,7 +46,6 @@ Feature: Cancelling a parked turn ends it for good (isaac-27hr)
       | event         |
       | :turn/resumed |
 
-  @wip
   Scenario: a cancelled parked turn is not woken by a login, its retry time or a boot
     When the turn queue ticks at "2026-04-21T10:00:00Z"
     And the turn is cancelled on session "harbor"
@@ -68,7 +65,6 @@ Feature: Cancelling a parked turn ends it for good (isaac-27hr)
       | event         |
       | :turn/resumed |
 
-  @wip
   Scenario: input waiting behind a cancelled parked turn runs next
     When the turn queue ticks at "2026-04-21T10:00:00Z"
     And the user sends "Status report?" on session "harbor" at "2026-04-21T10:00:10Z"

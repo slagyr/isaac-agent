@@ -19,7 +19,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | name   |
       | harbor |
 
-  @wip
   Scenario: the weather sweep finishes the parked record with the reply
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model |
@@ -44,7 +43,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | reply       | Dawn watch clear. |
     And no turn marker exists for session "harbor"
 
-  @wip
   Scenario: a resumed turn that fails closes the parked record with its reason
     Given the following model responses are queued:
       | type       | status | retry-after | message          | model |
@@ -64,7 +62,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | outcome | :error                  |
       | reason  | #".*lamp oil spilled.*" |
 
-  @wip
   Scenario: a resumed turn that walls again leaves the record parked
     Given the following model responses are queued:
       | type       | status | retry-after | model |
@@ -86,7 +83,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | suspended     | true  |
       | suspend-count | 2     |
 
-  @wip
   Scenario: a boot resume closes the parked record and names the turn that carries on
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path       | value                          |
@@ -115,7 +111,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | origin.kind | resume |
       | resumes     | dawn-1 |
 
-  @wip
   Scenario: boot closes a suspended record that no weather marker owns
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path       | value                | #comment                    |
@@ -133,7 +128,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | finished-at | #*                  |
     And the isaac file "turns/dawn-1.edn" does not contain ":reply"
 
-  @wip
   Scenario: boot leaves an unowned suspended record alone until it is older than thirty minutes
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path       | value                | #comment               |
@@ -147,7 +141,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | path  | value      |
       | state | :suspended |
 
-  @wip
   Scenario: a live weather marker keeps its session's newest suspended record, however old
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path       | value                | #comment             |
@@ -183,7 +176,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | suspended | true                 |
       | retry-at  | 2026-04-21T11:00:00Z |
 
-  @wip
   Scenario: a message sent to a parked session waits and leaves the marker alone
     Given the following model responses are queued:
       | type       | status | retry-after | content        | model |
@@ -210,7 +202,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | retry-at  | 2026-04-21T10:01:00Z |
       | turn-id   | dawn-1               |
 
-  @wip
   Scenario: a message that waited behind a parked turn runs after it, and each keeps its own reply
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model |
@@ -241,7 +232,6 @@ Feature: A queued turn parked on provider weather is closed by whatever ends it 
       | event          |
       | :turn/absorbed |
 
-  @wip
   Scenario: a boot resume runs ahead of the waiting message and does not absorb it
     Given the following model responses are queued:
       | type       | status | retry-after | content           | model |

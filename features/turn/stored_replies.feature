@@ -18,7 +18,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | harbor  |
       | logbook |
 
-  @wip
   Scenario: a queued turn with no comm keeps its final reply on its record
     Given the following model responses are queued:
       | type | content           | model |
@@ -36,7 +35,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | outcome | :ok               |
       | reply   | Dawn watch clear. |
 
-  @wip
   Scenario: a reply its comm already received is not copied to the record
     Given config:
       | key                          | value  |
@@ -57,7 +55,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | outcome | ok              |                             |
       | reply   |                 | the memory comm received it |
 
-  @wip
   Scenario: requests that ran as one turn keep one copy, on the record that ran
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path         | value                |
@@ -88,7 +85,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | merged-into | dawn-1    |
     And the isaac file "turns/dawn-2.edn" does not contain "tide high"
 
-  @wip
   Scenario: deleting a session drops its turns' stored replies and no others
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path        | value                |
@@ -120,7 +116,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | path  | value        |
       | reply | Entry begun. |
 
-  @wip
   Scenario: a stored reply is dropped once its turn finished more than eight days ago
     Given the isaac EDN file "turns/dawn-1.edn" exists with:
       | path        | value                | #comment                      |
@@ -153,7 +148,6 @@ Feature: A queued turn's final reply waits on its record until someone reads it 
       | level | event                       | reason   | count |
       | :info | :turn.queue/replies-cleared | :expired | 1     |
 
-  @wip
   Scenario: the stored-reply expiry is registered with the shared scheduler
     When the weather sweep is started
     Then the scheduled tasks include:

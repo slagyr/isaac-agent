@@ -69,7 +69,7 @@
     (when (seq sessions)
       (swap! suspended-sessions* into sessions)
       (log/info :bridge/suspend-starting :sessions (vec sessions) :timeout-ms timeout-ms)
-      (doseq [sid sessions] (cancel/cancel! sid))
+      (doseq [sid sessions] (cancel/interrupt! sid))
       (loop []
         (let [remaining (store/in-flight-sessions session-store)]
           (cond
