@@ -81,6 +81,27 @@ Feature: A fresh login wakes the turn it unblocks (isaac-27hr)
       | -1     | message | assistant    | Aye, Cordelia.    |
 
   @wip
+  Scenario: a message sent after the login does not overtake one already waiting
+    Given the following model responses are queued:
+      | type       | status | retry-after | content           | model        |
+      | http-error | 429    | 3600        |                   | primary-wire |
+      | text       |        |             | Dawn watch clear. | primary-wire |
+      | text       |        |             | Aye, Cordelia.    | primary-wire |
+      | text       |        |             | High at noon.     | primary-wire |
+    When the turn queue ticks at "2026-04-21T10:00:00Z"
+    And the user sends "Status report?" on session "harbor" at "2026-04-21T10:00:10Z"
+    And the stored oauth tokens for "chatgpt" are replaced by a fresh login
+    And the user sends "And the tide?" on session "harbor" at "2026-04-21T10:01:00Z"
+    And the turn queue ticks at "2026-04-21T10:01:10Z"
+    Then session "harbor" has transcript matching:
+      | #index | type    | message.role | message.content   |
+      | -5     | message | assistant    | Dawn watch clear. |
+      | -4     | message | user         | Status report?    |
+      | -3     | message | assistant    | Aye, Cordelia.    |
+      | -2     | message | user         | And the tide?     |
+      | -1     | message | assistant    | High at noon.     |
+
+  @wip
   Scenario: tokens rewritten unchanged leave the turn parked
     Given the stored oauth tokens for "chatgpt" are replaced by a fresh login
     And the following model responses are queued:
