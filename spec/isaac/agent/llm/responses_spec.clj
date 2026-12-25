@@ -52,6 +52,19 @@
       (should= [{:type "input_image" :image_url "data:image/png;base64,YWJj"}]
                (get-in messages [2 :content]))))
 
+  (it "sends the text beside a user attachment as input_text"
+    (let [fs*        (nexus/get :fs)
+          _          (fs/mkdirs fs* "/tmp")
+          _          (fs/spit fs* "/tmp/pixel.png" "abc")
+          transcript [{:type "message" :message {:role "user" :content "Look here"
+                                                 :attachments [{:path "/tmp/pixel.png" :name "pixel.png"
+                                                                :media-type "image/png" :bytes 3}]}}]
+          prompt     (api/build-prompt (sut/make "grok" {}) {:model "test" :transcript transcript})
+          input      (:input (#'sut/->responses-request prompt))]
+      (should= [{:type "input_text" :text "Look here"}
+                {:type "input_image" :image_url "data:image/png;base64,YWJj"}]
+               (:content (last input)))))
+
   (describe "chat"
 
     (it "returns tool call arguments as a Clojure map on the /responses path"

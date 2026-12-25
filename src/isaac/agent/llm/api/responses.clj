@@ -25,6 +25,13 @@
     (and (vector? content) (every? #(= "input_image" (:type %)) content)) content
     :else             (json/generate-string content)))
 
+(defn- ->responses-input-content
+  "Prompt blocks are provider-neutral; the Responses API names input text `input_text`."
+  [content]
+  (if (vector? content)
+    (mapv #(cond-> % (= "text" (:type %)) (assoc :type "input_text")) content)
+    content))
+
 (defn- sanitize-responses-message [{:keys [call_id content output role tool_call_id tool_calls type]}]
   (cond
     (= "function_call_output" type)
@@ -50,7 +57,7 @@
           tool_calls)
 
     :else
-    {:role role :content content}))
+    {:role role :content (->responses-input-content content)}))
 
 (defn- truthy-stateful? [v]
   (cond
