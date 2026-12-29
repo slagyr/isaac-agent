@@ -134,3 +134,75 @@ Feature: Resource pool receipts
       | type    | message.role | message.content                         | message.isError |
       | message | toolResult   | #"(?s).*Eastern shoals ahead.*"         |                 |
       | message | toolResult   | #"(?s).*outside allowed directories.*"  | true            |
+
+  @wip
+  Scenario: a running turn records its resource pool's resume key
+    Given a scripted resource pool "dock" admits 1 turn at a time
+    And resource pool "dock" issues resume key "berth-7"
+    And the following model responses are queued:
+      | type | content  | model | wait |
+      | text | Tied off | echo  | true |
+    When the user sends "Come alongside" on session "harbor" with resource pools "dock"
+    Then a turn marker exists for session "harbor" with:
+      | key                  | value   |
+      | leases[0].pool       | dock    |
+      | leases[0].release-id | #*      |
+      | leases[0].resume-key | berth-7 |
+    When the turn ends on session "harbor"
+
+  @wip
+  Scenario: a resumed turn recovers each resource with its own resume key
+    Given resource pool "dock" has lease "lease-7" out
+    And resource pool "crane" has lease "lease-9" out
+    And session "harbor" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | Come alongside  |
+    And the isaac EDN file "sessions/turns/harbor.edn" exists with:
+      | path       | value                                                                                                                      |
+      | source     | :comm                                                                                                                      |
+      | started-at | 2026-04-21T09:59:30Z                                                                                                       |
+      | leases     | [{:pool "dock" :release-id "lease-7" :resume-key "berth-3"} {:pool "crane" :release-id "lease-9" :resume-key "crane-2"}] |
+    And the following model responses are queued:
+      | type | content  | model |
+      | text | Tied off | echo  |
+    When interrupted turns are resumed at "2026-04-21T10:00:00Z"
+    And the turn queue ticks at "2026-04-21T10:00:01Z"
+    Then the resource pools granted fresh leases:
+      | pool  | resume-key | replaces |
+      | dock  | berth-3    | lease-7  |
+      | crane | crane-2    | lease-9  |
+    And session "harbor" has transcript matching:
+      | type    | message.role | message.content |
+      | message | user         | Come alongside  |
+      | message | assistant    | Tied off        |
+
+  @wip
+  Scenario: a resumed turn retains its resume key while waiting for a busy pool
+    Given resource pool "dock" has lease "lease-7" out
+    And resource pool "dock" is closed
+    And session "harbor" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | Come alongside  |
+    And the isaac EDN file "sessions/turns/harbor.edn" exists with:
+      | path       | value                                                         |
+      | source     | :comm                                                         |
+      | started-at | 2026-04-21T09:59:30Z                                          |
+      | leases     | [{:pool "dock" :release-id "lease-7" :resume-key "berth-3"}] |
+    And the following model responses are queued:
+      | type | content  | model |
+      | text | Tied off | echo  |
+    When interrupted turns are resumed at "2026-04-21T10:00:00Z"
+    And the turn queue ticks at "2026-04-21T10:00:01Z"
+    And the turn queue ticks at "2026-04-21T10:01:00Z"
+    And isaac is run with "turns list"
+    Then the stdout matches:
+      | session | resource-pools | state |
+      | harbor  | dock           | held  |
+    When resource pool "dock" is opened
+    Then the resource pools granted fresh leases:
+      | pool | resume-key | replaces |
+      | dock | berth-3    | lease-7  |
+    And session "harbor" has transcript matching:
+      | type    | message.role | message.content |
+      | message | user         | Come alongside  |
+      | message | assistant    | Tied off        |
