@@ -283,6 +283,22 @@
       (should= [:dock] (:resource-pools (first (binding [queue/*root* test-root] (queue/list-held)))))
       (pool/unregister! :scripted)))
 
+  (it "queues the opaque recovery keys by name without making a key for the keyless pool"
+    (helper/create-session! test-root "logbook")
+    (let [ss (store/registered-store)]
+      (store/record-turn-marker! ss "logbook"
+                                 {:source :comm :session-id "logbook"
+                                  :started-at "2026-04-21T09:59:30Z"
+                                  :leases [{:pool "dock" :release-id "lease-7" :resume-key [3 :east]}
+                                           {:pool "tide" :release-id "lease-8"}
+                                           {:pool "crane" :release-id "lease-9" :resume-key false}]})
+      (sut/resume-interrupted-turns! {:session-store ss :root test-root
+                                      :now (Instant/parse "2026-04-21T10:00:00Z") :cfg {}})
+      (binding [queue/*root* test-root]
+        (let [record (first (queue/list-held))]
+          (should= [:dock :tide :crane] (:resource-pools record))
+          (should= {:dock [3 :east] :crane false} (:resume-keys record))))))
+
   (it "enqueues a weather-suspended turn whose retry-at has passed and clears its marker"
     (helper/create-session! test-root "trash-can")
     (store/record-turn-marker! (store/registered-store) "trash-can"

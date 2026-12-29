@@ -110,6 +110,11 @@
       {:observers        (:observers old-record)
        :observer-turn-id (or (:observer-turn-id old-record) (:id old-record))})))
 
+(defn- lease-resume-keys [leases]
+  (into {} (keep (fn [{:keys [pool resume-key] :as lease}]
+                   (when (contains? lease :resume-key)
+                     [(keyword pool) resume-key]))) leases))
+
 (defn- enqueue-resume-turn!
   "Parks the resumed turn in the normal turn queue (isaac-yxch). Resume is
    recovery work, not boot work: the scan hands the turn over and returns, so
@@ -138,6 +143,7 @@
                 ;; Cancellation may have closed this child before the handoff.
                 resumable? (or (nil? old-record)
                                (#{:running :suspended} (:state old-record)))
+                resume-keys (lease-resume-keys (:leases marker))
                 new-record (when resumable?
                              (queue/enqueue!
                                (cond-> (merge {:session session-id
@@ -146,6 +152,7 @@
                                                :root root
                                                :resource-pools (mapv (comp keyword :pool) (:leases marker))}
                                               (resumed-observers marker old-record))
+                                 (seq resume-keys) (assoc :resume-keys resume-keys)
                                  old-record (assoc :resumes (:id old-record)
                                                    :from (:from old-record)
                                                    :names-speakers (:names-speakers old-record)

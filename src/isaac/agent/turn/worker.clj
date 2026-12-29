@@ -7,6 +7,7 @@
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.agent.charge :as charge]
     [isaac.foundation.config.loader :as loader]
+    [isaac.agent.drive.observer :as observer]
     [isaac.agent.drive.weather :as weather]
     [isaac.foundation.fs :as fs]
     [isaac.agent.throwable :as throwable]
@@ -101,6 +102,7 @@
     (assoc built
            :address-busy? (:busy? target)
            :now now
+           :resume-keys (:resume-keys record)
            :from-queue? true
            :held-id (:id record)
            :turn-id (or (:observer-turn-id record) (:id record))
@@ -145,7 +147,8 @@
                        resolved
                        (pool/acquire-all! (:resource-pools resolved)
                                           {:session-key session-key :cwd (:cwd charge)
-                                           :crew (:crew charge) :origin (:origin charge) :now (:now charge)}))]
+                                           :crew (:crew charge) :origin (:origin charge) :now (:now charge)
+                                           :resume-keys (:resume-keys charge)}))]
         (if (:error decision)
           (do (when reserved? (release-reservation! ss session-key))
               (if (= :hold (:reason decision))
@@ -312,6 +315,18 @@
                   (catch Exception _ false)))
     (log/warn :turn.queue/idle-held :session (:session-key admitted) :id (:id record))))
 
+(defn- finish-refused! [charge admission]
+  (let [{:keys [kind reason] :as outcome} (observer/outcome admission)]
+    (when-let [record (queue/transition-turn! (:held-id charge) #{:queued :held :waiting-session}
+                                              {:state :finished :outcome kind :reason reason})]
+      (queue/forget-live-comm! (:id record))
+      (observer/ensure-builtins!)
+      (observer/notify! (observer/for-turn (keep observer/resolve-ref (:observers record)))
+                        :on-turn-ended
+                        {:session-key (:session-key charge) :request-id (:turn-id charge)
+                         :config (:config charge) :result admission}
+                        outcome))))
+
 (defn- claim-and-start! [record now]
   (let [cfg (wake-config record)
         charge (wake-charge record now cfg)
@@ -319,9 +334,7 @@
     (if-let [admitted (:charge admission)]
       (start-admitted! now cfg record admitted (fn [] nil))
       (when-not (:held admission)
-        (when (queue/claim! (:id record))
-          (queue/update-turn! (:id record) {:state :finished :outcome :error
-                                              :reason (or (:message admission) (name (:error admission)))}))))))
+        (finish-refused! charge admission)))))
 
 (defn- run-one-pass!
   "Admit a session and its pools synchronously before claiming a record."

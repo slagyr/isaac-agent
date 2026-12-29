@@ -10,8 +10,12 @@
            (java.time.format DateTimeFormatter)))
 
 (defprotocol ResourcePool
-  (try-acquire [this ctx])
-  (release! [this token]))
+  (try-acquire [this ctx]
+    "Return a fresh lease receipt, :busy to retry, or {:error :unrecoverable :message ...}
+     to refuse recovery permanently. A receipt's optional EDN :resume-key is
+     passed back as :resume-key in this pool's context when the turn resumes.")
+  (release! [this token]
+    "Return a specific lease identified by its release ID, not its resume key."))
 
 (defrecord ReleaseToken [id])
 
@@ -152,23 +156,34 @@
     lease))
 
 (defn acquire-all!
-  "Acquire in request order without waiting. A busy instance gives back all
-   prior leases in reverse order; release on completion wakes the queue."
-  [pools ctx]
-  (loop [remaining pools acquired []]
-    (if-let [{:keys [name pool]} (first remaining)]
-      (let [lease (try-acquire pool ctx)]
-        (if (= :busy lease)
-          (do (release-acquired! acquired)
-              {:error :busy :reason :hold :message (str (clojure.core/name name) " busy") :leases []})
-          (let [{:keys [bindings release-id token]} (receipt lease)
-                acquired-lease {:name name :resource-pool pool :token (or token lease)
-                                :release-id release-id :bindings (or bindings {})}
-                unknown (seq (remove #{:session/cwd} (keys bindings)))]
-            (if unknown
-              (do (release-acquired! (conj acquired acquired-lease))
-                  {:error :unknown-binding
-                   :message (str "unknown binding: " (first unknown))
-                   :leases []})
-              (recur (rest remaining) (conj acquired acquired-lease))))))
-      {:leases acquired})))
+  "Acquire in request order without waiting. The internal :resume-keys map
+   holds each pool's prior key. On refusal, return prior leases in reverse
+   order without waking the queue; release on completion wakes the queue."
+  [pools {:keys [resume-keys] :as ctx}]
+  (let [ctx (dissoc ctx :resume-keys)]
+    (loop [remaining pools acquired []]
+      (if-let [{:keys [name pool]} (first remaining)]
+        (let [lease (try-acquire pool (cond-> ctx
+                                       (contains? resume-keys name) (assoc :resume-key (get resume-keys name))))]
+          (cond
+            (= :busy lease)
+            (do (release-acquired! acquired)
+                {:error :busy :reason :hold :message (str (clojure.core/name name) " busy") :leases []})
+
+            (= :unrecoverable (:error lease))
+            (do (release-acquired! acquired)
+                (assoc lease :leases []))
+
+            :else
+            (let [{:keys [bindings release-id token] :as receipt} (receipt lease)
+                  acquired-lease (merge {:name name :resource-pool pool :token (or token lease)
+                                         :release-id release-id :bindings (or bindings {})}
+                                        (select-keys receipt [:resume-key]))
+                  unknown (seq (remove #{:session/cwd} (keys bindings)))]
+              (if unknown
+                (do (release-acquired! (conj acquired acquired-lease))
+                    {:error :unknown-binding
+                     :message (str "unknown binding: " (first unknown))
+                     :leases []})
+                (recur (rest remaining) (conj acquired acquired-lease))))))
+        {:leases acquired}))))

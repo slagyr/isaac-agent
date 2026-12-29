@@ -2,6 +2,7 @@
   (:require
     [clojure.string :as str]
     [gherclj.core :as g :refer [defgiven defthen defwhen helper!]]
+    [isaac.agent.drive.observer :as observer]
     [isaac.foundation.cli-steps :as fcli]
     [isaac.foundation.fs-steps :as fsteps]
     [isaac.foundation.config.api :as config]
@@ -189,20 +190,26 @@
     ;; "the scheduled tasks include:" step does the asserting.
     (g/assoc! :scheduler instance)))
 
+(defn- new-scripted-state [limit]
+  {:open?       (atom true)
+   :inflight    (atom 0)
+   :limit       limit
+   :bindings    (atom {})
+   :leases      (atom #{})
+   :receipt     (atom {})
+   :refusals    (atom {})
+   :grants      (atom [])})
+
 (defn- scripted-gate [name n]
-  (let [state (or (get @scripted-gates* name)
-                  (let [fresh {:open?     (atom true)
-                               :inflight  (atom 0)
-                               :limit     n
-                               :bindings (atom {})
-                               :leases (atom #{})}]
-                    (swap! scripted-gates* assoc name fresh)
-                    fresh))]
-    (swap! scripted-gates* assoc-in [name :limit] n)
+  (let [state (get (swap! scripted-gates* update name
+                          #(assoc (or % (new-scripted-state n)) :limit n)) name)]
     (reify pool/ResourcePool
-      (try-acquire [_ _ctx]
-        (if (false? @(:open? state))
-          :busy
+      (try-acquire [_ ctx]
+        (cond
+          (false? @(:open? state)) :busy
+          (contains? @(:refusals state) (:resume-key ctx))
+          {:error :unrecoverable :message (get @(:refusals state) (:resume-key ctx))}
+          :else
           ;; Claimed turns for different sessions now start concurrently
           ;; (isaac-e9jl), so two futures can call try-acquire at once —
           ;; check-then-swap on :inflight would let both through. swap-vals!
@@ -212,9 +219,10 @@
                 [before _after] (swap-vals! (:inflight state)
                                             (fn [n] (if (< n limit) (inc n) n)))]
             (if (< before limit)
-              (let [id (str (java.util.UUID/randomUUID))]
+              (let [id (str (random-uuid))]
                 (swap! (:leases state) conj id)
-                {:bindings @(:bindings state) :release-id id})
+                (swap! (:grants state) conj {:release-id id :resume-key (:resume-key ctx)})
+                (merge @(:receipt state) {:bindings @(:bindings state) :release-id id}))
               :busy))))
       (release! [_ token]
         (let [id (or (:release-id token) (:id token))]
@@ -244,13 +252,38 @@
     (swap! (:leases state) conj id)
     (swap! (:inflight state) inc)))
 
+(defn scripted-pool-issues-key [name key]
+  (swap! (get-in @scripted-gates* [name :receipt]) assoc :resume-key key))
+
+(defn scripted-pool-refuses-key [name key reason]
+  (swap! (get-in @scripted-gates* [name :refusals]) assoc key reason))
+
+(defn resource-pools-granted-fresh-leases [table]
+  (doseq [[name expected-key replaces] (:rows table)]
+    (let [grants @(get-in @scripted-gates* [name :grants])
+          {:keys [release-id resume-key]} (first grants)]
+      (g/should= 1 (count grants))
+      (g/should= expected-key resume-key)
+      (g/should (and (seq release-id) (not= replaces release-id))))))
+
+(defn recording-turn-observer [name]
+  (let [endings (atom [])
+        witness (reify observer/TurnObserver
+                  (on-turn-started [_ _] nil)
+                  (on-turn-ended [_ ctx outcome]
+                    (swap! endings conj [(:request-id ctx) (if (map? outcome) (:kind outcome) outcome)
+                                         (:reason outcome)]))
+                  (on-turn-died [_ ctx reason]
+                    (swap! endings conj [(:request-id ctx) :died reason])))]
+    (g/update! :turn-observer-endings assoc name endings)
+    (observer/register! (keyword name) (constantly witness))))
+
+(defn turn-observer-endings [name table]
+  (let [expected (mapv (fn [[id outcome reason]] [id (keyword outcome) reason]) (:rows table))]
+    (g/should= expected @(g/get-in [:turn-observer-endings name]))))
+
 (defn close-resource-pool [name]
-  (let [state (or (get @scripted-gates* name)
-                  (let [fresh {:open?     (atom false)
-                               :inflight  (atom 0)
-                               :limit     1}]
-                    (swap! scripted-gates* assoc name fresh)
-                    fresh))]
+  (let [state (get (swap! scripted-gates* update name #(or % (new-scripted-state 1))) name)]
     (reset! (:open? state) false)))
 
 (defn open-resource-pool [name]
@@ -369,7 +402,14 @@
     ;; still be running when the next scenario resets scripted-gates* out
     ;; from under it. Best-effort drain before tearing anything else down.
     (worker/await-idle! 2000)
-    (reset! scripted-gates* {})
+    (doseq [name (keys (g/get :turn-observer-endings))]
+      (observer/unregister! (keyword name)))
+    (g/dissoc! :turn-observer-endings)
+    ;; Scenarios reuse literal orphaned lease IDs in separate simulated runtimes.
+    ;; Do not let the previous scenario's release deduplication suppress recovery.
+    (when (seq @scripted-gates*)
+      (pool/clear!)
+      (reset! scripted-gates* {}))
     (g/dissoc! :held-id)
     (g/dissoc! :turn-id)
     (shutdown-live-scheduler!)
@@ -394,6 +434,22 @@
 
 (defgiven #"a scripted resource pool \"([^\"]+)\" binds:" isaac.agent.turn.queue-steps/scripted-pool-binds)
 (defgiven #"resource pool \"([^\"]+)\" has lease \"([^\"]+)\" out" isaac.agent.turn.queue-steps/scripted-pool-has-lease)
+
+(defgiven "resource pool {pool:string} issues resume key {key:string}"
+  isaac.agent.turn.queue-steps/scripted-pool-issues-key
+  "Adds a key to subsequent receipts from the named scripted pool, not to the release ID.")
+(defgiven "resource pool {pool:string} cannot recover {key:string} because {reason:string}"
+  isaac.agent.turn.queue-steps/scripted-pool-refuses-key
+  "Only refuses acquisitions that supply the specified recovery key.")
+(defthen "the resource pools granted fresh leases:"
+  isaac.agent.turn.queue-steps/resource-pools-granted-fresh-leases
+  "Checks the key supplied at acquisition and the fresh release ID for each named pool.")
+(defgiven "a recording turn observer {name:string}"
+  isaac.agent.turn.queue-steps/recording-turn-observer
+  "Registers a real observer for this scenario and records its terminal callbacks in order.")
+(defthen "turn observer {name:string} received these endings:"
+  isaac.agent.turn.queue-steps/turn-observer-endings
+  "Compares the whole list of terminal callbacks, including duplicates, in delivery order.")
 
 ;; isaac-r209: minimal new steps — submit a charge by frequencies alone
 ;; (crew), the same unresolved-until-claim shape isaac-hail uses, so the

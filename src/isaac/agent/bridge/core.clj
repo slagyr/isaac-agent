@@ -205,8 +205,8 @@
   [charge]
   {:source     (marker-source charge)
    :started-at (System/currentTimeMillis)
-   :leases (mapv (fn [{:keys [name release-id]}]
-                   {:pool (clojure.core/name name) :release-id release-id})
+   :leases (mapv (fn [{:keys [name] :as lease}]
+                   (assoc (select-keys lease [:release-id :resume-key]) :pool (clojure.core/name name)))
                  (:pool-leases charge))})
 
 (defn record-turn-marker!

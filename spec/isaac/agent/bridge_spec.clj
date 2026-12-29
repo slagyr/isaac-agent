@@ -48,6 +48,15 @@
         (example)))))
 
 (describe "bridge"
+  (it "writes the resume key separately from the lease ID without adding it to keyless leases"
+    (helper/with-memory-store
+      (let [ss (store/registered-store)]
+        (bridge/record-turn-marker! ss "harbor" {:pool-leases [{:name :dock :release-id "lease-7" :resume-key [3 :east]}
+                                                            {:name :tide :release-id "lease-9"}]})
+        (should= [{:pool "dock" :release-id "lease-7" :resume-key [3 :east]}
+                  {:pool "tide" :release-id "lease-9"}]
+                 (:leases (store/get-turn-marker ss "harbor"))))))
+
   (context "status-data"
     (around [it] (with-bridge-session "bridge-spec" "testuser" it))
 

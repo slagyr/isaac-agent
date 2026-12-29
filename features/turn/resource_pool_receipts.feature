@@ -135,7 +135,6 @@ Feature: Resource pool receipts
       | message | toolResult   | #"(?s).*Eastern shoals ahead.*"         |                 |
       | message | toolResult   | #"(?s).*outside allowed directories.*"  | true            |
 
-  @wip
   Scenario: a running turn records its resource pool's resume key
     Given a scripted resource pool "dock" admits 1 turn at a time
     And resource pool "dock" issues resume key "berth-7"
@@ -150,7 +149,6 @@ Feature: Resource pool receipts
       | leases[0].resume-key | berth-7 |
     When the turn ends on session "harbor"
 
-  @wip
   Scenario: a resumed turn recovers each resource with its own resume key
     Given resource pool "dock" has lease "lease-7" out
     And resource pool "crane" has lease "lease-9" out
@@ -176,7 +174,6 @@ Feature: Resource pool receipts
       | message | user         | Come alongside  |
       | message | assistant    | Tied off        |
 
-  @wip
   Scenario: a resumed turn retains its resume key while waiting for a busy pool
     Given resource pool "dock" has lease "lease-7" out
     And resource pool "dock" is closed
@@ -207,7 +204,6 @@ Feature: Resource pool receipts
       | message | user         | Come alongside  |
       | message | assistant    | Tied off        |
 
-  @wip
   Scenario: permanent recovery failure ends the turn and notifies its original observer once
     Given resource pool "dock" has lease "lease-7" out
     And resource pool "dock" cannot recover "berth-3" because "Berth 3 was removed"

@@ -318,6 +318,37 @@
       (should= "child-turn" (:turn-id @seen))
       (should= [[:subagent "bridge" "child" "scout" "parrot"]] (:observers @seen))))
 
+  (it "retries a resumed turn using the same key and ends the original observer once on permanent refusal"
+    (let [attempts (atom [])
+          endings (atom [])
+          key {:berth 3}
+          gate (reify pool/ResourcePool
+                 (try-acquire [_ ctx]
+                   (let [seen (swap! attempts conj (:resume-key ctx))]
+                     (if (= 1 (count seen)) :busy {:error :unrecoverable :message "Berth 3 was removed"})))
+                 (release! [_ _] nil))
+          lookout (reify observer/TurnObserver
+                    (on-turn-started [_ _] nil)
+                    (on-turn-ended [_ ctx outcome] (swap! endings conj [(:request-id ctx) outcome]))
+                    (on-turn-died [_ ctx reason] (swap! endings conj [(:request-id ctx) :died reason])))
+          now (Instant/parse "2026-04-21T10:00:00Z")]
+      (observer/register! :hogv-lookout (constantly lookout))
+      (try
+        (queue/enqueue! {:id "resume-turn" :session "harbor" :input "Continue"
+                         :origin {:kind :resume} :observer-turn-id "t-orig" :observers [:hogv-lookout]
+                         :resource-pools [:dock] :resume-keys {:dock key}})
+        (with-redefs [pool/resolve-submitted (fn [_ _] {:resource-pools [{:name :dock :pool gate}]})]
+          (sut/tick! {:now now})
+          (should= :held (:state (queue/read-held "resume-turn")))
+          (should= [] @endings)
+          (sut/tick! {:now (.plusSeconds now 1)})
+          (sut/tick! {:now (.plusSeconds now 2)}))
+        (should= [key key] @attempts)
+        (should= {:state :finished :outcome :error :reason "Berth 3 was removed"}
+                 (select-keys (queue/read-held "resume-turn") [:state :outcome :reason]))
+        (should= [["t-orig" {:kind :error :reason "Berth 3 was removed"}]] @endings)
+        (finally (observer/unregister! :hogv-lookout)))))
+
   (it "keeps a request held when its selected session is already in flight"
     (queue/enqueue! {:id "berth-1" :frequencies {:session-tags #{:project/warp} :create :never}
                      :input "Seal leak"})

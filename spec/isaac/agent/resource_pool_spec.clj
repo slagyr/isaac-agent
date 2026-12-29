@@ -56,6 +56,32 @@
       (should-contain "crane" (:message result))
       (should= [:acquire :acquire :release] (mapv first @events))))
 
+  (it "passes opaque resume keys only to their respective pools"
+    (let [dock (atom []) crane (atom []) tide (atom [])
+          berth {:berth 7}
+          pools [{:name :dock :pool (recording-pool dock {:release-id "fresh-7" :resume-key berth})}
+                 {:name :crane :pool (recording-pool crane {:release-id "fresh-9" :resume-key false})}
+                 {:name :tide :pool (recording-pool tide (sut/->ReleaseToken "tide"))}]
+          {:keys [leases]} (sut/acquire-all! pools {:session-key "harbor" :resume-keys {:dock berth :crane false}})]
+      (should= [[:acquire {:session-key "harbor" :resume-key berth}]] @dock)
+      (should= [[:acquire {:session-key "harbor" :resume-key false}]] @crane)
+      (should= [[:acquire {:session-key "harbor"}]] @tide)
+      (should= [{:release-id "fresh-7" :resume-key berth} {:release-id "fresh-9" :resume-key false}]
+               (mapv #(select-keys % [:release-id :resume-key]) (take 2 leases)))
+      (should-not (contains? (nth leases 2) :resume-key))))
+
+  (it "returns partial leases when a pool permanently refuses recovery"
+    (let [events (atom [])
+          dock {:release-id "fresh-dock"}
+          crane {:release-id "fresh-crane"}
+          refusal {:error :unrecoverable :message "Berth 3 was removed"}
+          result (sut/acquire-all! [{:name :dock :pool (recording-pool events dock)}
+                                    {:name :crane :pool (recording-pool events crane)}
+                                    {:name :shed :pool (recording-pool events refusal)}
+                                    {:name :tide :pool (recording-pool events (sut/->ReleaseToken "tide"))}] {})]
+      (should= (assoc refusal :leases []) result)
+      (should= [[:acquire {}] [:acquire {}] [:acquire {}] [:release crane] [:release dock]] @events)))
+
   (it "releases successful leases in reverse order and nudges the queue"
     (let [events (atom [])
           wakes  (atom 0)
