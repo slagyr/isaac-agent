@@ -206,3 +206,38 @@ Feature: Resource pool receipts
       | type    | message.role | message.content |
       | message | user         | Come alongside  |
       | message | assistant    | Tied off        |
+
+  @wip
+  Scenario: permanent recovery failure ends the turn and notifies its original observer once
+    Given resource pool "dock" has lease "lease-7" out
+    And resource pool "dock" cannot recover "berth-3" because "Berth 3 was removed"
+    And a recording turn observer "logbook"
+    And session "harbor" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | Come alongside  |
+    And the isaac EDN file "turns/t-orig.edn" exists with:
+      | path       | value                |
+      | id         | t-orig               |
+      | session    | harbor               |
+      | input      | Come alongside       |
+      | origin     | {:kind :comm}        |
+      | observers  | [:logbook]           |
+      | state      | :running             |
+      | created-at | 2026-04-21T09:59:00Z |
+    And the isaac EDN file "sessions/turns/harbor.edn" exists with:
+      | path       | value                                                        |
+      | source     | :comm                                                        |
+      | started-at | 2026-04-21T09:59:30Z                                         |
+      | leases     | [{:pool "dock" :release-id "lease-7" :resume-key "berth-3"}] |
+    When interrupted turns are resumed at "2026-04-21T10:00:00Z"
+    And the turn queue ticks at "2026-04-21T10:00:01Z"
+    And the turn queue ticks at "2026-04-21T10:01:00Z"
+    Then turn observer "logbook" received these endings:
+      | turn-id | outcome | reason              |
+      | t-orig  | error   | Berth 3 was removed |
+    When isaac is run with "turns show t-orig"
+    And isaac is run with "turns show #held-id"
+    Then the stdout matches:
+      | state: finished             |
+      | outcome: error              |
+      | reason: Berth 3 was removed |
