@@ -216,3 +216,37 @@ Feature: Subagent control
     When the tool "subagent__spawn" is called with:
       | prompt | Count the buoys. |
     Then the tool result is not an error
+
+  @wip
+  Scenario: a child suspended by shutdown resumes and reports once to its parent (isaac-o1yh)
+    Given the following model responses are queued:
+      | type | content         | model  | wait |
+      | text | Still counting. | squawk | true |
+      | text | Three moorings. | squawk |      |
+      | text | Noted.          | echo   |      |
+    When the tool "subagent__spawn" is called with:
+      | prompt | Count the moorings. |
+      | model  | parrot              |
+    And the running child's turn queue starts at "2026-03-01T18:00:00"
+    Then within 5 seconds the running child waits in cycle 1
+    When in-flight turns are suspended with timeout 5000ms
+    And the tool "subagent__list" is called
+    Then the tool result JSON has:
+      | path              | value     |
+      | children[0].state | suspended |
+    When interrupted turns are resumed at "2026-03-01T18:01:00Z"
+    And the turn queue ticks at "2026-03-01T18:01:01Z"
+    And interrupted turns are resumed at "2026-03-01T18:02:00Z"
+    And the turn queue ticks at "2026-03-01T18:02:01Z"
+    And the tool "subagent__list" is called
+    Then the tool result JSON has:
+      | path              | value  |
+      | children[0].state | done   |
+    And the log has exactly 1 entries matching:
+      | event           | parent |
+      | :subagent/ended | bridge |
+    And session "bridge" has 3 transcript entries
+    And session "bridge" has transcript matching:
+      | #index | type    | message.role | message.content             |
+      | -2     | message | user         | #"(?s).*Three moorings\..*" |
+      | -1     | message | assistant    | Noted.                      |
