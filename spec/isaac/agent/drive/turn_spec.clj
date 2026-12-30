@@ -3507,8 +3507,8 @@
       (should (str/includes? text "follow the newest message"))
       (should (str/ends-with? text "\nstop"))))
 
-  (it "keeps a subagent result and a timer from reading as a change of task"
-    (doseq [kind [:subagent :timer]]
+  (it "keeps automated results from reading as a change of task"
+    (doseq [kind [:subagent :timer :exec]]
       (let [text (#'sut/mid-turn-content {:id "t1" :input "moored" :origin {:kind kind}})]
         (should (str/includes? text "(not a new task)"))
         (should-not (str/includes? text "newest message"))))))

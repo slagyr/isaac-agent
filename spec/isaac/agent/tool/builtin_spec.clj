@@ -17,6 +17,12 @@
   (before (registry/clear!))
   (after (registry/clear!))
 
+  (it "offers background completion with exec permission"
+    (sut/register-all! #{:exec/run})
+    (let [spec (first (registry/all-tools))]
+      (should= "exec__run" (:name spec))
+      (should= "boolean" (get-in spec [:parameters :properties "background" :type]))))
+
   (it "registers only the explicitly allowed tools when an allow list is provided"
     (sut/register-all! #{:fs/read :fs/write})
     (should= #{"fs__read" "fs__write"} (set (map :name (registry/all-tools)))))

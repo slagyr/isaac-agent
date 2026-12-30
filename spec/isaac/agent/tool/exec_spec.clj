@@ -1,5 +1,6 @@
 (ns isaac.agent.tool.exec-spec
   (:require
+    [cheshire.core :as json]
     [clojure.java.io :as io]
     [clojure.string :as str]
     [isaac.agent.bridge.cancellation :as bridge]
@@ -7,6 +8,8 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.turn.queue :as queue]
+    [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.exec :as sut]
     [isaac.agent.tool.support :as support]
@@ -20,6 +23,68 @@
     (helper/with-memory-store
       (nexus/-with-nested-nexus {:root support/test-dir}
         (example))))
+
+  (it "returns a handle and sends one bounded failure report to the busy session"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+      (let [session "crossing"
+            ss (store/registered-store)
+            notified (promise)
+            detach! (queue/on-waiting! session #(deliver notified true))]
+        (store/mark-in-flight! ss session)
+        (try
+          (let [result (sut/exec-tool {"command" "printf '%010000d' 0; echo docked; exit 7"
+                                       "state_dir" "/unrelated" "session_key" session "background" true})
+                handle (:handle (json/parse-string (:result result) true))]
+            (should-not-be-nil handle)
+            (should (deref notified 3000 false))
+            (binding [queue/*root* support/test-dir]
+              (let [[record :as records] (queue/all-turns)]
+                (should= 1 (count records))
+                (should= {:kind :exec :handle handle} (:origin record))
+                (should= :waiting-session (:state record))
+                (should= session (:session record))
+                (should-contain "exit 7" (:input record))
+                (should-contain "docked" (:input record))
+                (should (< (count (:input record)) 4500)))))
+          (finally
+            (detach!)
+            (store/clear-in-flight! ss session))))))
+
+  (it "refuses a background job without a return session or with an unbounded duration"
+    (with-redefs [sut/start-process (fn [_] (throw (AssertionError. "started")))]
+      (doseq [args [{} {"session_key" "bridge" "timeout" 0}
+                    {"session_key" "bridge" "timeout" 1800001}]]
+        (should (:isError (sut/exec-tool (merge {"command" "true" "background" true} args)))))))
+
+  (it "bounds concurrent jobs, reports timeouts and releases the slots"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+      (let [session "ferry"
+            ss (store/registered-store)
+            args {"command" "ignored" "background" true "session_key" session "state_dir" support/test-dir}
+            release (promise)
+            stopped (atom 0)
+            done (promise)
+            detach! (queue/on-waiting! session #(when (= 4 (count (queue/all-turns))) (deliver done true)))]
+        (store/mark-in-flight! ss session)
+        (try
+          (with-redefs [sut/start-process (fn [_] {:output (future "partial")})
+                        sut/process-finished? (fn [_ _] (deref release 3000 false))
+                        sut/destroy-process! (fn [_] (swap! stopped inc))]
+            (dotimes [_ 4] (should (:result (sut/exec-tool args))))
+            (should-contain "4 background" (:error (sut/exec-tool args)))
+            (deliver release false)
+            (should (deref done 3000 false))
+            (should= 4 @stopped)
+            (with-redefs [sut/start-process (fn [_] (throw (java.io.IOException. "slot available")))]
+              (should= "slot available" (:error (sut/exec-tool args))))
+            (binding [queue/*root* support/test-dir]
+              (doseq [turn (queue/all-turns)]
+                (should-contain "timeout exceeded" (:input turn))
+                (should-contain "partial" (:input turn)))))
+          (finally
+            (deliver release false)
+            (detach!)
+            (store/clear-in-flight! ss session))))))
 
   (it "keeps the process PATH ahead of a named dotenv value"
     (let [inherited (System/getenv "PATH")]

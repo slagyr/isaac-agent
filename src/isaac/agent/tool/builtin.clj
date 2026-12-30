@@ -127,11 +127,12 @@
                                     :required   ["query"]}
                       :handler     #'memory/memory-search-tool}
    "exec__run"       {:name        "exec__run"
-                      :description "Execute a shell command"
+                      :description "Execute a shell command. For long jobs set background=true and return to the user. The exit code and output tail arrive automatically on this session. Do not poll."
                       :parameters  {:type       "object"
                                     :properties {"command" {:type "string" :description "Command to run"}
                                                  "workdir" {:type "string" :description "Working directory"}
-                                                 "timeout" {:type "integer" :description "Timeout in ms"}}
+                                                 "background" {:type "boolean" :description "Return a handle immediately and report completion once. Up to 4 jobs per session while Isaac stays running."}
+                                                 "timeout" {:type "integer" :description "Timeout in ms. Default 30000, background maximum 1800000."}}
                                     :required   ["command"]}
                       :timeout-ms  #'exec/registry-timeout-ms
                       :handler     #'exec/exec-tool}
