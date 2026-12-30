@@ -125,3 +125,35 @@ Feature: Subagents
     Then the tool result JSON has:
       | path              | value |
       | children[0].state | done  |
+
+  @wip
+  Scenario: a result waiting on a busy parent keeps the child as its sender (isaac-ffa1)
+    Given config:
+      | key                      | value      |
+      | sessions.naming-strategy | sequential |
+    And the crew "main" allows tools: "subagent/spawn"
+    And the Isaac runner is started
+    And the following model responses are queued:
+      | model | tool_call       | arguments                         |
+      | echo  | subagent__spawn | {"prompt": "Count the moorings."} |
+      | model | type | content           | wait |
+      | echo  | text | Three moorings.   | true |
+      | echo  | text | Three moorings.   | true |
+      | echo  | text | Count confirmed.  |      |
+    When the user sends "Send a scout" on session "bridge"
+    Then within 5 seconds session "bridge" is waiting on the model
+    And within 5 seconds the running child waits in cycle 1
+    When the running child's model is released and its turn finishes
+    Then the latest turn on session "bridge" matches:
+      | key            | value     |
+      | origin.kind    | subagent  |
+      | origin.session | session-1 |
+      | state          | held      |
+      | from.kind      | subagent  |
+      | from.id        | session-1 |
+    When the turn ends on session "bridge"
+    And the turn queue ticks at "2026-12-27T18:00:00Z"
+    Then session "bridge" has transcript matching:
+      | #index | type    | message.role | message.content             | message.from.kind | message.from.id |
+      | -2     | message | user         | #"(?s).*Three moorings\..*" | subagent          | session-1       |
+      | -1     | message | assistant    | Count confirmed.            |                   |                 |
