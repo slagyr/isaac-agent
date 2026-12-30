@@ -1,8 +1,9 @@
 (ns isaac.agent.llm.prompt.builder-spec
   (:require
+    [clojure.string :as str]
     [isaac.agent.llm.prompt.builder :as sut]
     [isaac.agent.llm.turn-instructions :as turn-instructions]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [describe context it should should= should-not should-contain should-not-contain]]))
 
 (def sample-transcript
   [{:type "session" :id "sess-1" :timestamp 1000}
@@ -117,6 +118,21 @@
       (let [p (sut/build {:model "test" :soul "You are Isaac." :transcript sample-transcript})]
         (should-contain turn-instructions/parallel-tool-calls-hint
                         (get-in p [:messages 0 :content]))))
+
+    (it "offers automatic completion only for interactive turns that have exec"
+      (let [system (fn [name interactive?]
+                     (get-in (sut/build {:model "test" :soul "S" :transcript sample-transcript
+                                         :include-tool-batching-hint? interactive?
+                                         :tools [{:name name :description "d" :parameters {}}]})
+                             [:messages 0 :content]))
+            hint   (system "exec__run" true)]
+        (should-contain "background=false" hint)
+        (should-contain "background=true" hint)
+        (should-contain "timeout" hint)
+        (should-contain "corrections" hint)
+        (should-contain "read it back" hint)
+        (should-not-contain "background=true" (system "fs__read" true))
+        (should-not-contain "background=true" (system "exec__run" false))))
 
     (it "includes the delegation hint only when subagent__spawn is in the tools"
       (let [with    (sut/build {:model "test" :soul "S" :transcript sample-transcript
@@ -321,9 +337,9 @@
       (some (fn [msg]
               (let [content (:content msg)]
                 (cond
-                  (string? content) (clojure.string/blank? content)
+                  (string? content) (str/blank? content)
                   (vector? content) (some #(and (= "text" (:type %))
-                                               (clojure.string/blank? (:text %)))
+                                               (str/blank? (:text %)))
                                         content)
                   :else false)))
             messages))

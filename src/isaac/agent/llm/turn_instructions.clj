@@ -20,7 +20,7 @@
        "separate turns.\n"
        "- Locate first with grep or glob, then read only the region you need. Read a "
        "file once, in a window large enough to cover what you need; do not page through "
-       "it in small slices, and do not re-read a file you just edited.\n"
+       "it in small slices. Avoid repeat reads unless verification is requested.\n"
        "- Load a skill once per turn; the copy in your context stays valid until the turn ends."))
 
 
@@ -40,7 +40,19 @@
        "the person; the result arrives as its own message. Never sleep or poll for children. "
        "Use timer__set to check back if a child seems stuck. Don't redo delegated work."))
 
+(def background-command-hint
+  (str "When using exec__run, an explicit request to wait takes priority. Use background=false "
+       "for that request and for quick work. Otherwise keep chat available during slow checks. "
+       "For a noninteractive command expected to take tens of seconds or longer, use background=true "
+       "even if the next step needs the result. In either mode set timeout in ms above the expected duration. "
+       "After a background launch, acknowledge it and end the turn without polling. "
+       "The result wakes you automatically. Wait for that result and apply corrections before writing. "
+       "If asked to check a saved file, read it back before reporting once."))
+
+(defn has-tool? [tools tool-name]
+  (boolean (some #(= tool-name (if (map? %) (:name %) (str %))) tools)))
+
 (defn spawn-tool?
   "True when the tool list (definitions or names) includes subagent__spawn."
   [tools]
-  (boolean (some #(= "subagent__spawn" (if (map? %) (:name %) (str %))) tools)))
+  (has-tool? tools "subagent__spawn"))

@@ -19,6 +19,17 @@
   (before (registry/clear!))
   (after (registry/clear!))
 
+  (it "explains how to get one result without setting up a monitor"
+    (sut/register-all! #{:exec/run})
+    (let [properties (get-in (first (registry/all-tools)) [:parameters :properties])
+          help       #(get-in properties [% :description])]
+      (should-contain "once" (help "background"))
+      (should-contain "without polling" (help "background"))
+      (should-contain "progress" (help "monitor"))
+      (should-contain "existing monitors" (help "monitor_action"))
+      (should-contain "Omit command" (help "monitor_action"))
+      (should-contain "expected duration" (help "timeout"))))
+
   (it "offers background completion with exec permission"
     (sut/register-all! #{:exec/run})
     (let [spec (first (registry/all-tools))]

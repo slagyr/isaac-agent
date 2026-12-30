@@ -139,15 +139,15 @@
                       :context     (conj session-context :fs)
                       :handler     #'memory/memory-search-tool}
    "exec__run"       {:name        "exec__run"
-                      :description "Execute a shell command. Use background=true for one completion report or monitor=true with timeout for progress. Return to the user without polling. Respect exact command limits. Never add probes, arguments, or shell syntax to a restricted command. If a launch may have taken effect, check its outcome or ask before retrying."
+                      :description "Execute a shell command. Run quick work in the foreground, or stay there if asked to wait. For a slow independent check, use background=true even if the user did not ask. Set timeout above the expected duration in ms. Announce the start and end the turn without polling. Completion wakes you automatically. Use monitor=true only for ongoing progress. Respect exact command limits. Never add probes, arguments, or shell syntax to a restricted command. If a launch may have taken effect, check its outcome or ask before retrying."
                       :parameters  {:type       "object"
                                     :properties {"command" {:type "string" :description "Command to run, required unless using monitor_action"}
                                                  "workdir" {:type "string" :description "Working directory"}
-                                                 "background" {:type "boolean" :description "Return a handle immediately and report completion once. Up to 4 jobs per session while Isaac stays running."}
-                                                 "monitor" {:type "boolean" :description "Return a handle and send up to ten progress batches, then the result. Requires timeout. Do not combine with background."}
-                                                 "monitor_action" {:type "string" :enum ["list" "stop"] :description "List this session's active monitors or stop one by handle. Omit command."}
+                                                 "background" {:type "boolean" :description "Return a handle now and receive the result once without polling. Up to 4 jobs per session while Isaac stays running."}
+                                                 "monitor" {:type "boolean" :description "Stream up to ten progress batches, then the result. Requires timeout. Do not combine with background."}
+                                                 "monitor_action" {:type "string" :enum ["list" "stop"] :description "Manage existing monitors only. Omit command. No setup or listing is needed to start a job."}
                                                  "handle" {:type "string" :description "Monitor handle to stop"}
-                                                 "timeout" {:type "integer" :description "Timeout in ms. Default 30000. Background and monitor maximum 1800000."}}}
+                                                 "timeout" {:type "integer" :description "Allow more than the expected duration in ms, including when waiting in the foreground. Default 30000. Background and monitor maximum 1800000."}}}
                       :timeout-ms  #'exec/registry-timeout-ms
                       :context     (conj session-context :turn-cwd :exec-limit)
                       :handler     #'exec/exec-tool}

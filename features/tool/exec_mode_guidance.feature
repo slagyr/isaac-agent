@@ -10,7 +10,6 @@ Feature: Choose how a shell command returns its result
       | name   | crew |
       | bridge | main |
 
-  @wip
   Scenario: the native model can distinguish a slow check from quick work and a request to wait
     Given the isaac EDN file "config/models/dock.edn" exists with:
       | path           | value         |
@@ -34,7 +33,6 @@ Feature: Choose how a shell command returns its result
       | body.tools.0.function.description  | #"(?i).*without polling.*"         |
       | body.tools.0.function.description  | #"(?i).*monitor=true.*progress.*"  |
 
-  @wip
   Scenario: the provider sees the same choice without needing to list monitors first
     Given a turn "dock" is registered for session "bridge"
     When an MCP request is handled for turn "dock":

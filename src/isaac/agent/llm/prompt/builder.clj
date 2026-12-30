@@ -377,6 +377,8 @@
                             (cond-> (into [soul] (map :text sections))
                               include-tool-batching-hint?
                               (conj turn-instructions/parallel-tool-calls-hint)
+                              (and include-tool-batching-hint? (turn-instructions/has-tool? tools "exec__run"))
+                              (conj turn-instructions/background-command-hint)
                               (and include-tool-batching-hint? (turn-instructions/spawn-tool? tools))
                               (conj turn-instructions/subagent-delegation-hint)
                               :always
