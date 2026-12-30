@@ -249,3 +249,33 @@ Feature: Subagent control
       | #index | type    | message.role | message.content             |
       | -2     | message | user         | #"(?s).*Three moorings\..*" |
       | -1     | message | assistant    | Noted.                      |
+
+  @wip
+  Scenario: a child interrupted after a tool call counts its cycles across shutdown
+    Given the crew "main" allows tools: "fs/read"
+    And the following model responses are queued:
+      | model | tool_call | arguments                                     |
+      | echo  | fs__read  | {"file_path": "target/test-state/harbor.edn"} |
+      | model | type      | content                                | wait |
+      | echo  | text      | Still counting.                        | true |
+      | echo  | text      | Three moorings.                        |      |
+      | echo  | text      | Noted.                                 |      |
+    When the tool "subagent__spawn" is called with:
+      | prompt | Count the moorings. |
+    And the running child's turn queue starts at "2026-03-01T18:00:00"
+    Then within 5 seconds the running child waits in cycle 2
+    When in-flight turns are suspended with timeout 5000ms
+    And interrupted turns are resumed at "2026-03-01T18:01:00Z"
+    And the turn queue ticks at "2026-03-01T18:01:01Z"
+    And the tool "subagent__list" is called
+    Then the tool result JSON has:
+      | path               | value |
+      | children[0].state  | done  |
+      | children[0].cycles | 3     |
+    And the log has entries matching:
+      | level | event           | parent | cycles | outcome |
+      | :info | :subagent/ended | bridge | 3      | ok      |
+    And session "bridge" has transcript matching:
+      | #index | type    | message.role | message.content                        |
+      | -2     | message | user         | #"(?s).*Three moorings\..*cycles: 3 .*" |
+      | -1     | message | assistant    | Noted.                                 |
