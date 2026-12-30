@@ -2,12 +2,10 @@
   "Edges of expect-turn!/settle-turn! and the other cancel! callers."
   (:require
     [isaac.agent.bridge.cancellation :as bc]
-    [isaac.agent.bridge.core :as bridge]
     [isaac.agent.bridge.suspend :as suspend]
-    [isaac.agent.charge :as charge]
-    [isaac.agent.drive.turn :as single-turn]
     [isaac.agent.session.spec-helper :as helper]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.spec-helper :as spec-helper]
     [isaac.foundation.config.api :as config]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.marigold :as marigold]
@@ -31,6 +29,8 @@
     c))
 
 (describe "bridge cancellation edges"
+
+  (spec-helper/with-captured-logs)
 
   #_{:clj-kondo/ignore [:unresolved-symbol]}
   (around [example]
@@ -92,6 +92,8 @@
 
 (describe "bridge cancellation: other cancel! callers"
 
+  (spec-helper/with-captured-logs)
+
   #_{:clj-kondo/ignore [:unresolved-symbol]}
   (around [example]
     (bc/clear!)
@@ -103,6 +105,43 @@
         (example)))
     (suspend/clear!)
     (bc/clear!))
+
+  (it "suspends a generated child name using the store's session id, then clears its control state"
+    (let [ss (store/registered-store)
+          child "Candid Tarn"
+          id "candid-tarn"
+          result (atom nil)
+          turn (bc/begin-turn! child)]
+      (store/open-session! ss child {:crew "main"})
+      (store/mark-in-flight! ss child)
+      (store/record-turn-marker! ss child {:source :subagent})
+      (try
+        (bc/on-cancel! child #(do (reset! result (suspend/interrupt-result child))
+                                (suspend/release-turn-marker! ss child)
+                                (store/clear-in-flight! ss child)))
+        (suspend/suspend! {:session-store ss :timeout-ms 0})
+        (should= (suspend/suspended-result) @result)
+        (should= {:suspended true :boundary :clean}
+                 (select-keys (store/get-turn-marker ss id) [:suspended :boundary]))
+        (should-not (store/in-flight? ss id))
+        (should-not (suspend/session-suspended? id))
+        (finally
+          (bc/end-turn! child turn)
+          (store/clear-in-flight! ss child)))
+      (should-not (next-turn-cancelled? id))))
+
+  (it "cancels a named child by id without carrying an idle cancellation into the next turn"
+    (let [child "Candid Tarn"
+          id "candid-tarn"
+          turn (bc/begin-turn! child)
+          notified (atom 0)]
+      (bc/on-cancel! child #(swap! notified inc))
+      (bc/cancel! id)
+      (should= 1 @notified)
+      (should (bc/cancelled? child))
+      (bc/end-turn! child turn)
+      (bc/cancel! id)
+      (should-not (next-turn-cancelled? child))))
 
   (it "suspend! still cancels an admitted turn that has not begun"
     (let [ss (store/registered-store)]

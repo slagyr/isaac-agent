@@ -217,7 +217,6 @@ Feature: Subagent control
       | prompt | Count the buoys. |
     Then the tool result is not an error
 
-  @wip
   Scenario: a child suspended by shutdown resumes and reports once to its parent (isaac-o1yh)
     Given the following model responses are queued:
       | type | content         | model  | wait |

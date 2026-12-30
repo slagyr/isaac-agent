@@ -121,6 +121,54 @@
     (should= :suspended (:state (first (binding [queue/*root* test-root] (queue/all-turns)))))
     (should= nil (first (filter #(= :subagent/orphaned (:event %)) @log/captured-logs))))
 
+  (it "resumes a legacy suspended child stored under its display name with the original handle"
+    (helper/create-session! test-root "Candid Tarn")
+    (let [ss (store/registered-store)
+          refs [[:subagent "bridge" "Candid Tarn" "scout" "parrot"]]]
+      (queue/enqueue! {:id "child-handle" :session "Candid Tarn" :state :suspended
+                       :origin {:kind :subagent :parent "bridge"} :observers refs})
+      (store/record-turn-marker! ss "Candid Tarn" {:source :cli :suspended true :boundary :clean})
+      (with-redefs [observer/notify! (fn [& _] (throw (Exception. "not orphaned")))]
+        (sut/resume-interrupted-turns! {:session-store ss :root test-root :cfg {}}))
+      (let [[replacement] (queue/list-held)
+            original (queue/read-held "child-handle")]
+        (should= {:session "candid-tarn" :observers refs :observer-turn-id "child-handle" :resumes "child-handle"}
+                 (select-keys replacement [:session :observers :observer-turn-id :resumes]))
+        (should= (:id replacement) (:resumed-by original))
+        (should= :interrupted (:outcome original)))))
+
+  (it "links a second shutdown to the current queue record, not the original observer handle"
+    (helper/create-session! test-root "Candid Tarn")
+    (let [ss (store/registered-store)
+          child "candid-tarn"
+          refs [[:subagent "bridge" "Candid Tarn" "scout" "parrot"]]
+          opts {:session-store ss :root test-root :cfg {}}]
+      (queue/enqueue! {:id "child-handle" :session "Candid Tarn" :state :suspended
+                       :origin {:kind :subagent :parent "bridge"} :observers refs})
+      (bridge/record-turn-marker! ss child {:origin {:kind :subagent} :held-id "child-handle"})
+      (store/record-turn-marker! ss child (assoc (store/get-turn-marker ss child) :suspended true :boundary :clean))
+      (sut/resume-interrupted-turns! opts)
+      (let [[first-resume] (queue/list-held)
+            first-id (:id first-resume)]
+        (queue/claim! first-id)
+        (bridge/record-turn-marker! ss child {:origin (:origin first-resume) :held-id first-id
+                                             :turn-id "child-handle" :observers refs})
+        (let [marker (store/get-turn-marker ss child)]
+          (should= first-id (:queue-turn-id marker))
+          (should-not-contain :observers marker)
+          (store/record-turn-marker! ss child (assoc marker :suspended true :boundary :clean)))
+        (queue/transition-turn! first-id #{:running} {:state :suspended})
+        ;; A newer running record in the same session is not the marker's turn.
+        (queue/enqueue! {:id "other-turn" :session child :state :running
+                         :created-at "2099-01-01T00:00:00Z"})
+        (sut/resume-interrupted-turns! opts)
+        (let [[replacement] (queue/list-held)]
+          (should= {:observers refs :observer-turn-id "child-handle" :resumes first-id}
+                   (select-keys replacement [:observers :observer-turn-id :resumes]))
+          (should= (:id replacement) (:resumed-by (queue/read-held first-id)))
+          (should= first-id (:resumed-by (queue/read-held "child-handle")))
+          (should= :running (:state (queue/read-held "other-turn")))))))
+
   (it "enqueues an interrupted comm turn on the turn queue instead of driving it on the scan thread"
     (helper/create-session! test-root "logbook")
     (store/record-turn-marker! (store/registered-store) "logbook"

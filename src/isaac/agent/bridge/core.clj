@@ -203,11 +203,13 @@
    its own session. Resolved values (model, etc.) are deliberately NOT stored;
    they re-resolve at resume."
   [charge]
-  {:source     (marker-source charge)
-   :started-at (System/currentTimeMillis)
-   :leases (mapv (fn [{:keys [name] :as lease}]
-                   (assoc (select-keys lease [:release-id :resume-key]) :pool (clojure.core/name name)))
-                 (:pool-leases charge))})
+  (cond-> {:source     (marker-source charge)
+           :started-at (System/currentTimeMillis)
+           :leases     (mapv (fn [{:keys [name] :as lease}]
+                               (assoc (select-keys lease [:release-id :resume-key]) :pool (clojure.core/name name)))
+                             (:pool-leases charge))}
+    ;; The worker's record is not necessarily the original request the observers see.
+    (:held-id charge) (assoc :queue-turn-id (:held-id charge))))
 
 (defn record-turn-marker!
   "The bridge is the single writer of durable turn markers (isaac-7li9). Callers

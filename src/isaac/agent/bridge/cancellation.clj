@@ -18,7 +18,7 @@
    :hooks      (atom [])})
 
 (defn- turn-of [session-key]
-  (get-in @state* [:turns session-key]))
+  (get-in @state* [:turns (store/canonical-session-key session-key)]))
 
 (defn- awaited? [state session-key]
   (boolean (seq (get-in state [:expected session-key]))))
@@ -48,7 +48,8 @@
    not have admitted yet, so a cancel that arrives first is kept for it.
    Returns a token for settle-turn!."
   [session-key]
-  (let [token (Object.)]
+  (let [session-key (store/canonical-session-key session-key)
+        token (Object.)]
     (swap! state* update-in [:expected session-key] (fnil conj #{}) token)
     token))
 
@@ -56,25 +57,26 @@
   "The requested turn is over. Once no requested turn remains, a cancel no turn
    adopted is dropped."
   [session-key token]
-  (swap! state* (fn [state]
-                  (let [tokens (disj (get-in state [:expected session-key] #{}) token)]
-                    (-> (if (seq tokens)
-                          (assoc-in state [:expected session-key] tokens)
-                          (update state :expected dissoc session-key))
-                        (drop-pending session-key)))))
+  (let [key (store/canonical-session-key session-key)]
+    (swap! state* (fn [state]
+                    (let [tokens (disj (get-in state [:expected key] #{}) token)]
+                      (-> (if (seq tokens)
+                            (assoc-in state [:expected key] tokens)
+                            (update state :expected dissoc key))
+                          (drop-pending key))))))
   nil)
 
 (defn begin-turn!
   "Starts the session's turn. Adopts a pending cancel left for it by `cancel!`,
    so a cancel that raced ahead of the turn still counts."
   [session-key]
-  (-> (swap! state* update-in [:turns session-key] #(dissoc (or % (new-turn)) :pending?))
-      (get-in [:turns session-key])))
+  (let [path [:turns (store/canonical-session-key session-key)]]
+    (-> (swap! state* update-in path #(dissoc (or % (new-turn)) :pending?))
+        (get-in path))))
 
 (defn end-turn! [session-key turn]
-  (swap! state* update :turns #(if (identical? turn (get % session-key))
-                                 (dissoc % session-key)
-                                 %))
+  (let [key (store/canonical-session-key session-key)]
+    (swap! state* update :turns #(if (identical? turn (get % key)) (dissoc % key) %)))
   nil)
 
 (defn discard-pending!
@@ -82,7 +84,7 @@
    The bridge calls this when it releases the session, so a cancel that landed
    after the turn ended can't reach the next one."
   [session-key]
-  (swap! state* drop-pending session-key)
+  (swap! state* drop-pending (store/canonical-session-key session-key))
   nil)
 
 (defn cancelled? [session-key]
@@ -111,8 +113,10 @@
    nothing behind for a later turn."
   [session-key]
   (when session-key
-    (let [turn     (-> (swap! state* update-in [:turns session-key] #(or % (assoc (new-turn) :pending? true)))
-                       (get-in [:turns session-key]))
+    (let [key      (store/canonical-session-key session-key)
+          path     [:turns key]
+          turn     (-> (swap! state* update-in path #(or % (assoc (new-turn) :pending? true)))
+                       (get-in path))
           running? (not (:pending? turn))
           hooks    @(:hooks turn)]
       (reset! (:cancelled? turn) true)
@@ -124,14 +128,14 @@
         running?
         (log/info :bridge/cancel-applied :session session-key :hooks (count hooks))
 
-        (or (awaited? @state* session-key) (store/in-flight-anywhere? session-key))
+        (or (awaited? @state* key) (store/in-flight-anywhere? session-key))
         (log/info :bridge/cancel-pending :session session-key)
 
         :else
         (do (swap! state* (fn [state]
-                            (if (and (identical? turn (get-in state [:turns session-key]))
-                                     (not (awaited? state session-key)))
-                              (update state :turns dissoc session-key)
+                            (if (and (identical? turn (get-in state path))
+                                     (not (awaited? state key)))
+                              (update state :turns dissoc key)
                               state)))
             (log/info :bridge/cancel-noop :session session-key :hooks 0)))
       true)))

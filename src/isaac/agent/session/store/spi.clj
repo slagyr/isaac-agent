@@ -63,6 +63,14 @@
                  (str/replace #"^-+|-+$" ""))]
     (if (str/blank? slug) "session" slug)))
 
+(defn canonical-session-key
+  "The store's identity for a session name or id. Leave absent keys alone;
+   a missing name must never address a session literally named 'session'."
+  [key]
+  (if (and (string? key) (not (str/blank? key)))
+    (name->id key)
+    key))
+
 (defonce ^:private in-flight* (atom {}))
 
 (defn mark-in-flight!

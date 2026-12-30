@@ -21,7 +21,7 @@
   (= "suspended" (:stopReason result)))
 
 (defn session-suspended? [session-key]
-  (contains? @suspended-sessions* session-key))
+  (contains? @suspended-sessions* (store/canonical-session-key session-key)))
 
 (defn interrupt-result [session-key]
   (if (session-suspended? session-key)
@@ -48,10 +48,11 @@
   (let [sess (as-policy store)]
     (cond
       (session-suspended? session-key)
-      (let [boundary (or (get @suspend-boundaries* session-key) :clean)]
+      (let [key      (store/canonical-session-key session-key)
+            boundary (get @suspend-boundaries* key :clean)]
         (stamp-suspended-marker! store session-key boundary)
-        (swap! suspended-sessions* disj session-key)
-        (swap! suspend-boundaries* dissoc session-key))
+        (swap! suspended-sessions* disj key)
+        (swap! suspend-boundaries* dissoc key))
 
       (weather-parked? (store/get-turn-marker sess session-key))
       nil

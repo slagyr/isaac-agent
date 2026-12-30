@@ -85,20 +85,42 @@
     (or (store/repair-transcript! sess session-id)
         (repair-dangling-tool-calls! sess session-id))))
 
-(defn- running-record-for-session
-  "The record a prior normal dispatch left behind (bridge.core's
-   dispatch-recorded!) when the process died mid-turn with a marker already
-   persisted. Marker-less dangling :running records are handled separately,
-   in place, by resume-interrupted-turns! itself; this is for the case a
-   marker exists so resume-marker! takes this path instead. Closed by
-   enqueue-resume-turn! so `isaac turns` never shows it as a ghost running
-   turn (isaac-ziqg). A weather-parked queued record (queue/parked?) is the
-   one a weather-marker resume replaces, so it is closed the same way."
-  [session-id]
-  (->> (queue/all-turns)
-       (filter #(and (= session-id (:session %)) (or (= :running (:state %)) (queue/parked? %))))
-       (sort-by :created-at)
-       last))
+(defn- same-session? [session-id record]
+  (= session-id (store/canonical-session-key (:session record))))
+
+(defn- queue-record-for-session [session-id id]
+  (when-let [record (queue/read-held id)]
+    (when (same-session? session-id record) record)))
+
+(defn- subagent-record? [record]
+  (= :subagent (get-in record [:origin :kind])))
+
+(defn- shutdown-marker-without-id? [marker]
+  (and (:suspended marker)
+       (nil? (:turn-id marker))
+       (nil? (:retry-at marker))
+       ;; Older ordinary queue markers used the default :cli source for children.
+       (or (= :subagent (:source marker))
+           (and (= :cli (:source marker)) (#{:clean :unclean} (:boundary marker))))))
+
+(defn- legacy-record-for-session [session-id marker]
+  (or (when-let [id (:turn-id marker)]
+        (let [record (queue-record-for-session session-id id)]
+          (when (subagent-record? record) record)))
+      (->> (queue/all-turns)
+           (filter #(and (same-session? session-id %)
+                         (or (= :running (:state %))
+                             (queue/parked? %)
+                             (and (= :suspended (:state %))
+                                  (subagent-record? %)
+                                  (shutdown-marker-without-id? marker)))))
+           (sort-by :created-at)
+           last)))
+
+(defn- interrupted-record [session-id marker]
+  (if-let [id (:queue-turn-id marker)]
+    (queue-record-for-session session-id id)
+    (legacy-record-for-session session-id marker)))
 
 (defn- resumed-observers
   "The marker owns weather-parked observers; restart markers have none, so
@@ -121,25 +143,20 @@
    starting the components never waits on a turn that may legitimately run for
    minutes. The queue worker drives it and logs its own outcome.
 
-   If the session has a stuck :running record from the turn this resume
-   replaces, that record is closed (:state :finished, :outcome :interrupted,
+   If the interrupted turn has a queue record, that record is closed (:state :finished, :outcome :interrupted,
    :resumed-by the new record's id) and the new record carries :resumes
    naming it (isaac-ziqg) — a resumed turn closes the record it replaces."
-  [{:keys [session-store root cfg]} session-id marker]
+  [{:keys [session-store root]} session-id marker]
   (try
     ;; The note is persisted here, the way a parked CLI turn persists its user
     ;; message at submit time: the queue worker drives a :from-queue? charge and
     ;; never re-appends the input.
     (store/append-message! session-store session-id
                             {:role "user" :content resume-note})
-     (binding [queue/*root* root]
+    (binding [queue/*root* root]
       (queue/with-turn-lock
         (fn []
-          (let [old-record (or (running-record-for-session session-id)
-                               (some #(when (and (= (:turn-id marker) (:id %))
-                                                 (= session-id (:session %))
-                                                 (= :subagent (get-in % [:origin :kind]))) %)
-                                     (queue/all-turns)))
+          (let [old-record (interrupted-record session-id marker)
                 ;; Cancellation may have closed this child before the handoff.
                 resumable? (or (nil? old-record)
                                (#{:running :suspended} (:state old-record)))
@@ -256,7 +273,7 @@
       (doseq [record (queue/all-turns)
               :when (and (= :subagent (get-in record [:origin :kind]))
                          (#{:running :suspended} (:state record))
-                         (not (contains? marked (:session record))))]
+                         (not (contains? marked (store/canonical-session-key (:session record)))))]
         (let [parent (get-in record [:origin :parent])]
           (log/warn :subagent/orphaned :parent parent :session (:session record) :turn-id (:id record))
           (observer/ensure-builtins!)
@@ -284,7 +301,10 @@
           owned  (->> markers
                       (filter :suspended)
                       (keep (fn [marker]
-                              (some-> (queue/parked-record (or (:session-id marker) (:session marker))) :id)))
+                              (let [session-id (or (:session-id marker) (:session marker))]
+                                (if-let [id (:queue-turn-id marker)]
+                                  (some-> (queue-record-for-session session-id id) :id)
+                                  (some-> (queue/parked-record session-id) :id)))))
                       set)]
       (->> (queue/all-turns)
            (filter #(and (queue/parked? %)
@@ -320,7 +340,7 @@
                      (doseq [record (queue/all-turns)
                              :when (and (= :running (:state record))
                                         (not= :subagent (get-in record [:origin :kind]))
-                                        (not (some #(= (:session record) (:session-id %)) markers)))]
+                                        (not (some #(same-session? (:session-id %) record) markers)))]
                        (queue/update-turn! (:id record) {:state :queued})))
         _          (doseq [marker markers]
                      (release-orphaned-leases! cfg marker))
