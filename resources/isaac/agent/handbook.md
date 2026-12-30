@@ -407,8 +407,12 @@ Children never get it (they lose the spawn tools), nor do compaction requests.
 The child is an ordinary queued turn: admission and resource pools apply normally.
 When it ends, its observer submits the final message and a stats line (crew, model,
 cycles, tokens, exhausted status when capped, child session id) to the parent with
-`origin.kind :subagent`. An idle parent gets a new turn; a busy parent receives the
-result through mid-turn input. The child session keeps its transcript for inspection.
+`origin.kind :subagent`. The delegated request is from the calling crew and for
+its turn's beneficiary. The report is from the child session instead
+(`:from {:kind :subagent :id <child-session>}`). It keeps the original request's
+beneficiary, if any, even when the child finishes later, fails, or is cancelled.
+An idle parent gets a new turn; a busy parent receives the result through mid-turn
+input. The child session keeps its transcript for inspection.
 Cancelling the parent turn does not cancel a child already running in the background.
 
 `subagent__list` returns this parent's children with their handles, crew, effective model,

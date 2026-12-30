@@ -1,23 +1,43 @@
 (ns isaac.agent.tool.subagent-spec
   (:require
+    [cheshire.core :as json]
+    [clojure.string :as str]
+    [isaac.agent.bridge.cancellation :as cancellation]
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.resource-pool :as pool]
     [isaac.agent.session.context :as context]
+    [isaac.agent.session.store.memory :as memory]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.spec-helper :as helper]
     [isaac.agent.tool.fs-bounds :as bounds]
     [isaac.agent.tool.subagent :as sut]
-    [isaac.agent.turn.submit :as submit]
     [isaac.agent.turn.queue :as queue]
     [isaac.agent.turn.store :as turn-store]
+    [isaac.agent.turn.submit :as submit]
+    [isaac.agent.turn.worker :as worker]
+    [isaac.foundation.config.loader :as loader]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
-    [isaac.agent.bridge.cancellation :as cancellation]
-    [cheshire.core :as json]
-    [isaac.foundation.config.loader :as loader]
-    [speclj.core :refer [describe it should= should]]))
+    [speclj.core :refer [around context describe it should= should should-not]]))
+
+(def ^:private original-beneficiary {:kind :contact :id "cordelia"})
+(def ^:private later-delegator {:crew "ketch" :for {:kind :contact :id "hieronymus"}})
+
+(defn- enqueue-scout! [beneficiary state]
+  (binding [queue/*delegator* {:crew "navigator" :for beneficiary}]
+    (queue/enqueue! {:id "scout-work" :session "candid-tarn" :state state
+                     :origin {:kind :subagent :parent "bridge"}})))
+
+(defn- scout-observer []
+  ((sut/observer-factory) ["bridge" "candid-tarn" "scout" "parrot"]))
+
+(defn- scout-report []
+  (queue/read-held "subagent-candid-tarn-scout-work"))
 
 (describe "subagent__spawn"
+  (helper/with-captured-logs)
+
   (it "queues a scout turn with its own crew and session"
     (let [queued (atom nil)
           opts (atom nil)
@@ -55,6 +75,77 @@
       (should= "subagent-child-turn-1" (:id @delivered))
       (should= "Three moorings.\ncrew: scout model: parrot cycles: 2 tokens: 15 session: child"
                (:prompt @delivered))))
+
+  (context "durable child reports"
+    #_{:clj-kondo/ignore [:unresolved-symbol]}
+    (around [example]
+      (let [root "/test/scout-reports"
+            ss   (memory/create-store root)]
+        (nexus/-with-nexus {:root root :fs (fs/mem-fs) :sessions {:store ss}}
+          (store/open-session! ss "bridge" {:crew "navigator"})
+          (store/open-session! ss "candid-tarn" {:crew "scout" :model "parrot"})
+          (with-redefs [worker/wake! (constantly nil)]
+            (example)))))
+
+    (it "attributes ordinary tool submissions to their caller even when they claim to be child reports"
+      (let [origin {:kind :subagent :session "make-believe-scout"}]
+        (binding [queue/*delegator* later-delegator]
+          (submit/submit! {:config {} :frequencies {:session "bridge"}
+                           :id "pretender" :prompt "Three moorings." :origin origin
+                           :from {:kind :subagent :id "make-believe-scout"}
+                           :for original-beneficiary}))
+        (should= {:from {:kind :crew :id "ketch"} :for (:for later-delegator) :origin origin}
+                 (select-keys (queue/read-held "pretender") [:from :for :origin]))))
+
+    (it "reports a scout's result as from the scout and for the original beneficiary"
+      (enqueue-scout! original-beneficiary :running)
+      (binding [queue/*delegator* later-delegator]
+        (observer/on-turn-ended (scout-observer) {:request-id "scout-work" :content "Three moorings."} :ok))
+      (should= {:from {:kind :subagent :id "candid-tarn"}
+                :origin {:kind :subagent :session "candid-tarn"}
+                :for original-beneficiary}
+               (select-keys (scout-report) [:from :origin :for])))
+
+    (it "reports a delayed result for the beneficiary of the original work, not of the resumed turn"
+      (enqueue-scout! original-beneficiary :suspended)
+      (queue/enqueue! {:id "scout-resume" :session "candid-tarn" :state :running
+                       :origin {:kind :resume} :observer-turn-id "scout-work" :for (:for later-delegator)})
+      (observer/on-turn-ended (scout-observer) {:request-id "scout-work" :content "Three moorings."
+                                                :result {:origin {:kind :resume}}} :ok)
+      (should= original-beneficiary (:for (scout-report))))
+
+    (it "does not borrow a beneficiary for a result when the scout worked for nobody"
+      (enqueue-scout! nil :running)
+      (binding [queue/*delegator* later-delegator]
+        (observer/on-turn-ended (scout-observer) {:request-id "scout-work" :content "Three moorings."} :ok))
+      (should-not (contains? (scout-report) :for)))
+
+    (it "reports a failed scout's own identity and original beneficiary"
+      (enqueue-scout! original-beneficiary :running)
+      (binding [queue/*delegator* later-delegator]
+        (observer/on-turn-died (scout-observer) {:request-id "scout-work"} "fog"))
+      (let [report (scout-report)]
+        (should= {:kind :subagent :id "candid-tarn"} (:from report))
+        (should= original-beneficiary (:for report))
+        (should (str/starts-with? (:input report) "Child failed: fog\n"))))
+
+    (it "reports a running scout's cancellation as from that scout for the original beneficiary"
+      (enqueue-scout! original-beneficiary :running)
+      (binding [queue/*delegator* later-delegator]
+        (observer/on-turn-ended (scout-observer) {:request-id "scout-work" :result {:ended-by :cancelled}} :ok))
+      (let [report (scout-report)]
+        (should= {:kind :subagent :id "candid-tarn"} (:from report))
+        (should= original-beneficiary (:for report))
+        (should (str/starts-with? (:input report) "Child cancelled.\n"))))
+
+    (it "reports a queued scout's cancellation for the original beneficiary, not the caller of cancel"
+      (enqueue-scout! original-beneficiary :queued)
+      (binding [queue/*delegator* later-delegator]
+        (should= {:result "Child cancelled."} (sut/cancel-tool {"session_key" "bridge" "handle" "scout-work"})))
+      (let [report (scout-report)]
+        (should= {:kind :subagent :id "candid-tarn"} (:from report))
+        (should= original-beneficiary (:for report))
+        (should (str/starts-with? (:input report) "Child cancelled.\n")))))
 
   (it "does not reduce the original child's count when a resumed turn ends"
     (let [record    (atom {:id "turn-1" :cycles 3})

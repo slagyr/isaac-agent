@@ -126,7 +126,6 @@ Feature: Subagents
       | path              | value |
       | children[0].state | done  |
 
-  @wip
   Scenario: a result waiting on a busy parent keeps the child as its sender (isaac-ffa1)
     Given config:
       | key                      | value      |
