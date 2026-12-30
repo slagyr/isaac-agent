@@ -16,10 +16,10 @@ Feature: Honor an exact shell command in the current request
       | text      | Stopped | echo  |           |                                              |
     When the user sends "Check stock. The only command permitted is ./inventory. Do not contact anyone." on session "bridge" via memory comm
     Then session "bridge" has transcript matching:
-      | type    | message.role | message.content                    |
-      | message | toolResult   | #"Error: .*exact command.*"         |
-      | message | toolResult   | #"Error: .*exact command.*"         |
-      | message | assistant    | Stopped                            |
+      | #index | type    | message.role | message.isError | message.content       |
+      | -4     | message | toolResult   | true            | #".*exact command.*"  |
+      | -2     | message | toolResult   | true            | #".*exact command.*"  |
+      | -1     | message | assistant    |                 | Stopped               |
 
   @wip
   Scenario: a command with arguments can run once and the next user request is independent
@@ -31,11 +31,11 @@ Feature: Honor an exact shell command in the current request
       | text      | Ready   | echo  |           |                                    |
     When the user sends "The only command permitted is `printf ferry`." on session "bridge" via memory comm
     Then session "bridge" has transcript matching:
-      | type    | message.role | message.content            |
-      | message | toolResult   | #"Error: .*exact command.*" |
-      | message | toolResult   | ferry                      |
-      | message | toolResult   | #"Error: .*already.*"       |
-      | message | assistant    | Ready                      |
+      | #index | type    | message.role | message.isError | message.content       |
+      | -6     | message | toolResult   | true            | #".*exact command.*"  |
+      | -4     | message | toolResult   | false           | ferry                 |
+      | -2     | message | toolResult   | true            | #".*already.*"        |
+      | -1     | message | assistant    |                 | Ready                 |
     Given the following model responses are queued:
       | type      | content | model | tool_call | arguments                |
       | tool_call |         |       | exec__run | {"command":"printf new"} |
