@@ -868,6 +868,14 @@ installed impl, contributed via the `:isaac.agent/comm` berth) and a
 token) come from that impl's own schema, composed in dynamically — see
 that comm module's own chapter for its specific fields.
 
+The `comm__say` tool speaks to the person in the turn's own conversation
+before the turn ends. The comm shows the words as the crew's message, not as
+a tool call. Some models return what they write between tool calls only as a
+summary, so this is how a crew delivers exact words mid-turn. Setup allows it
+for every crew (`defaults.crew.tools.allow [:comm/say]`); a crew opts out with
+`:tools {:deny [:comm/say]}`. On an installation whose defaults already list
+allowed tools, add `:comm/say` to that list.
+
 The `comm__send` tool is **queue-first**: it never calls a comm directly.
 It validates the target comm slot and the fields that comm's `send-schema`
 requires, optionally resolves attachments (only for a comm that opted in

@@ -31,6 +31,7 @@
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.tool.command-limit :as command-limit]
     [isaac.agent.tool.memory :as memory]
+    [isaac.agent.tool.comm-say :as comm-say]
     [isaac.agent.tool.registry :as tool-registry]
     [isaac.agent.turn.queue :as turn-queue]
     [isaac.agent.resource-pool :as pool])
@@ -871,9 +872,20 @@
     result))
 
 
+(defn- say-fn
+  "How a tool speaks to the person mid-turn, or nil when nobody is listening."
+  [{:keys [session-key cycle*] ch :comm}]
+  (when-not (identical? null-comm/channel ch)
+    (fn [text]
+      (let [cycle (or (some-> cycle* deref) {:n 1})]
+        (comm/on-chatter ch session-key cycle text)
+        (comm/on-aside ch session-key cycle text)))))
+
 (defn- announce-tool-call!
-  [{:keys [session-key] ch :comm :as tool-ctx} tc]
-  (let [tool-state     (atom :announced)
+  [{:keys [session-key] turn-comm :comm :as tool-ctx} tc]
+  (let [;; Speech reaches the comm as speech, never as a tool call too.
+        ch             (if (= comm-say/tool-name (:name tc)) null-comm/channel turn-comm)
+        tool-state     (atom :announced)
         cancel-queued! #(when (compare-and-set! tool-state :announced :cancelled)
                           (comm/on-tool-cancel ch session-key tc))]
     (comm/on-tool-call ch session-key tc)
@@ -888,6 +900,7 @@
                       (let [{:keys [allowed-tools crew module-index tool-count caps]} tool-ctx
                             progress! (fn [chunk] (comm/on-tool-progress ch session-key tc chunk))
                             host       (cond-> {:session-key session-key :caller-crew crew :progress! progress!}
+                                         (= comm-say/tool-name (:name tc)) (assoc :say! (say-fn tool-ctx))
                                          (and (= "exec__run" (:name tc)) (get-in tool-ctx [:ctx :exec-limit]))
                                          (assoc :exec-limit (get-in tool-ctx [:ctx :exec-limit]))
                                          (:cwd tool-ctx) (assoc :turn-cwd (:cwd tool-ctx))

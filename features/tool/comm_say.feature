@@ -15,7 +15,6 @@ Feature: A crew can say something to the person before its turn ends
       | name    | crew |
       | logbook | main |
 
-  @wip
   Scenario: what the crew says goes out word for word, as it happens
     Given the following model responses are queued:
       | type     | tool_call | arguments                      | content     | model |
@@ -30,7 +29,6 @@ Feature: A crew can say something to the person before its turn ends
       | tool-call |                   | exec__run |
       | reply     | All secure.       |           |
 
-  @wip
   Scenario: what the crew said stays in the session, so it knows it said it
     Given the following model responses are queued:
       | type     | tool_call | arguments                     | content     | model |

@@ -24,7 +24,7 @@
   ["fs__read" "fs__write" "fs__edit" "fs__multi_edit" "fs__grep" "fs__glob"
    "web__fetch" "web__search" "memory__write" "memory__get" "memory__search"
    "exec__run" "timer__set" "timer__list" "timer__cancel" "subagent__spawn" "subagent__list" "subagent__cancel" "turn__get" "session__info" "session__model" "session__list" "session__read" "prompt__load" "prompt__list"
-   "comm__send" "hail__send" "provider__quota"])
+   "comm__say" "comm__send" "hail__send" "provider__quota"])
 
 (def ^:private session-context #{:session-key :state-dir :session-store})
 (def ^:private directory-context #{:session-key :state-dir :session-store :caller-crew :turn-cwd})
@@ -280,7 +280,8 @@
      :handler     (fn [_] {:isError true :error "hail module is not loaded"})}))
 
 (def ^:private extra-built-in-factories
-  {"comm__send"   'isaac.agent.tool.comm-send/comm-send-tool-factory
+  {"comm__say"    'isaac.agent.tool.comm-say/comm-say-tool-factory
+   "comm__send"   'isaac.agent.tool.comm-send/comm-send-tool-factory
    "prompt__list" 'isaac.agent.tool.prompt/list-prompts-tool-factory
    "prompt__load" 'isaac.agent.tool.prompt/load-prompt-tool-factory
    "hail__send"   'isaac.agent.tool.builtin/hail-send-tool-factory})

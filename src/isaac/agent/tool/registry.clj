@@ -355,6 +355,7 @@
    :exec-limit    "exec_limit"
    :request-id    "request_id"
    :progress!     :progress!
+   :say!          :say!
    :state-dir     "state_dir"
    :session-store "session_store"
    :fs            "fs"})

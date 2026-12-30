@@ -6,7 +6,6 @@ Feature: What setting up the agent gives a new installation
   Background:
     Given the user home directory is "/tmp/user"
 
-  @wip
   Scenario: a new installation lets every crew speak mid-turn
     Given an empty Isaac root at "/tmp/isaac"
     And Isaac root "/tmp/isaac" contains config:
@@ -19,7 +18,6 @@ Feature: What setting up the agent gives a new installation
       | path                      | value       |
       | defaults.crew.tools.allow | [:comm/say] |
 
-  @wip
   Scenario: an installation's own choice of default tools is left alone
     Given an empty Isaac root at "/tmp/isaac"
     And Isaac root "/tmp/isaac" contains config:

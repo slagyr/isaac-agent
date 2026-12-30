@@ -3,6 +3,8 @@
  :builtin? true,
  :factory isaac.agent.module/create-module,
  :handbook "isaac/agent/handbook.md",
+ :isaac/setup {:fn isaac.agent.config.setup/setup,
+               :description "Lets every crew speak to the person mid-turn (comm__say)."},
  :berths
  #:isaac.agent{:identifiers
                {:description "In-memory, nonblocking party identifiers for turn handles."
@@ -207,6 +209,7 @@
   :prompt/load {:factory isaac.agent.tool.prompt/load-prompt-tool-factory},
   :prompt/list {:factory isaac.agent.tool.prompt/list-prompts-tool-factory},
   :memory/get {:factory isaac.agent.tool.builtin/memory-get-tool-factory},
+  :comm/say {:factory isaac.agent.tool.comm-say/comm-say-tool-factory},
   :comm/send {:factory isaac.agent.tool.comm-send/comm-send-tool-factory}},
  :isaac.agent/provider-template
  {:anthropic

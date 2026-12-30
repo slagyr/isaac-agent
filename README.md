@@ -57,6 +57,7 @@ store, but not a progress callback.
 | `:turn-cwd` | `"turn_cwd"` | Turn's working directory |
 | `:request-id` | `"request_id"` | Turn identifier |
 | `:progress!` | `:progress!` | Callback for publishing a progress chunk |
+| `:say!` | `:say!` | Speaks its string argument to the person in the turn's conversation; absent when nobody is listening |
 | `:state-dir` | `"state_dir"` | Isaac state directory override |
 | `:session-store` | `"session_store"` | Session store override |
 | `:fs` | `"fs"` | Filesystem override supplied by a trusted caller |
