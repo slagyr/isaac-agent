@@ -263,6 +263,14 @@
                          :message {:role "toolResult" :toolCallId "tc-1" :content "ok"}}]]
         (should= transcript (c/drop-orphan-toolcalls transcript))))
 
+    (it "keeps what was said with an orphan tool call"
+      (let [said   {:type "message" :id "said" :parentId "session"
+                    :message {:role "assistant"
+                              :content [{:type "text" :text "The bilge is dry."}
+                                        {:type "toolCall" :id "tc-orphan" :name "search" :arguments {}}]}}
+            result (c/drop-orphan-toolcalls [{:type "session" :id "session"} said])]
+        (should= [{:type "text" :text "The bilge is dry."}] (get-in result [1 :message :content]))))
+
     (it "removes orphan tool calls and reparents later entries"
       (let [transcript [{:type "session" :id "session"}
                         {:type "message"

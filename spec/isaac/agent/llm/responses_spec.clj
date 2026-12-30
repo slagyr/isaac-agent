@@ -337,6 +337,18 @@
                                                 :tools    tools})]
         (should= tools (:tools result))))
 
+    (it "sends what the assistant wrote ahead of its tool calls"
+      (let [result (@#'sut/->responses-request {:model    "gpt-5.4"
+                                                :messages [{:role "user" :content "Check the ship"}
+                                                           {:role       "assistant"
+                                                            :content    "The bilge is dry."
+                                                            :tool_calls [{:id "fc_1" :type "function"
+                                                                          :function {:name "read" :arguments "{}"}}]}
+                                                           {:role "tool" :tool_call_id "fc_1" :content "ok"}]})]
+        (should= [{:role "assistant" :content "The bilge is dry."}
+                  {:type "function_call" :call_id "fc_1" :name "read" :arguments "{}"}]
+                 (subvec (vec (:input result)) 1 3))))
+
     (it "converts assistant tool_calls to function_call items with call_id"
       (let [result (@#'sut/->responses-request {:model    "gpt-5.4"
                                                 :messages [{:role "user" :content "what's under the lid?"}

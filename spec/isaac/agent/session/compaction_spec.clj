@@ -205,6 +205,14 @@
                                       32768)]
         (should= 754 (:tokens-before plan))))
 
+    (it "tells the summarizer what was said before a tool call"
+      (should= "The bilge is dry.\n\nI called tool exec__run with id c1 and arguments {}. The tool result was: ok"
+               (:content (@#'sut/tool-pair-message
+                          {:message {:role "assistant" :content [{:type "text" :text "The bilge is dry."}
+                                                                 {:type "toolCall" :id "c1" :name "exec__run" :arguments {}}]}}
+                          {:message {:role "toolResult" :id "c1" :content "ok"}}
+                          1000))))
+
     (it "plans rubberband compaction without rendering messages"
       (let [transcript [{:type "message" :id "u1" :message {:role "user" :content "inspect it"} :tokens 40}
                         {:type "message" :id "tc1" :message {:role "assistant"

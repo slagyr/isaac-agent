@@ -142,12 +142,14 @@
 
 (defn message-tokens [message]
   (let [role    (:role message)
-        content (:content message)]
-    (or (text-tokens (transcript/content->text content))
-        (when (= "toolResult" role)
-          (text-tokens (str content)))
-        (when (= "assistant" role)
-          (text-tokens (tool-call-args-text content))))))
+        content (:content message)
+        text    (text-tokens (transcript/content->text content))
+        calls   (when (= "assistant" role)
+                  (text-tokens (tool-call-args-text content)))]
+    (if (or text calls)
+      (+ (or text 0) (or calls 0))
+      (when (= "toolResult" role)
+        (text-tokens (str content))))))
 
 (defn compaction-tokens [{:keys [summary turnRequest] :as compaction}]
   (text-tokens (prompt-builder/compaction-summary-text {:summary summary :turnRequest turnRequest})))
@@ -1266,9 +1268,16 @@
         orphans         (set/difference tool-call-ids tool-result-ids)]
     (if (empty? orphans)
       transcript
-      (let [remove?     (fn [entry]
+      (let [orphan?     (fn [entry]
                           (and (= "message" (:type entry))
                                (seq (set/intersection orphans (set (entry-toolcall-ids entry))))))
+            text-of     #(transcript/content->text (get-in % [:message :content]))
+            ;; What was said with the call outlives it (isaac-ihh2).
+            transcript  (mapv #(if (and (orphan? %) (not (str/blank? (text-of %))))
+                                 (assoc-in % [:message :content] [{:type "text" :text (text-of %)}])
+                                 %)
+                              transcript)
+            remove?     orphan?
             removed-ids (->> transcript (filter remove?) (map :id) set)
             kept        (vec (remove remove? transcript))
             remap       (loop [remaining transcript last-kept nil mapping {}]

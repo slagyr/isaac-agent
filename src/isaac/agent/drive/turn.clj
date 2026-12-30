@@ -164,19 +164,21 @@
    :arguments (or (:arguments tc) (get-in tc [:function :arguments]))})
 
 (defn- persist-tool-batch!
-  "Write one assistant entry whose content is every toolCall in model order.
+  "Write one assistant entry: the text the model wrote before its tools, if
+   any, then every toolCall in model order (isaac-ihh2).
    Crash mid-batch leaves this entry and no results until the batch flush."
-  [ctx session-key tcs]
+  [ctx session-key text tcs]
   (when (and ctx session-key (seq tcs))
     (let [start-ns (System/nanoTime)]
       (append-message! ctx session-key
-                       {:role "assistant" :content (mapv tool-call-content tcs)})
+                       {:role "assistant" :content (into (if (str/blank? text) [] [{:type "text" :text text}])
+                                                         (map tool-call-content) tcs)})
       (log/debug :tool/call-persisted :elapsed-ms (elapsed-ms start-ns) :count (count tcs)))))
 
 (defn- persist-tool-call!
   "Legacy single-call write. Prefer persist-tool-batch! for a response batch."
   [ctx session-key tc]
-  (persist-tool-batch! ctx session-key (when tc [tc])))
+  (persist-tool-batch! ctx session-key nil (when tc [tc])))
 
 (defn- persist-tool-result!
   "Write the toolResult entry as soon as the tool returns."
@@ -762,10 +764,10 @@
                             (cond-> tc (and result-flags (contains? @result-flags (:id tc)))
                               (assoc :error? (get @result-flags (:id tc)))) result))))
 
-(defn- execute-pending-tools! [tool-ctx tool-calls]
+(defn- execute-pending-tools! [tool-ctx text tool-calls]
   (let [ctx (:ctx tool-ctx)
         session-key (:session-key tool-ctx)]
-    (persist-tool-batch! ctx session-key tool-calls)
+    (persist-tool-batch! ctx session-key text tool-calls)
     (let [results (mapv (fn [tc]
                           (let [{:keys [run]} (prepare-tool-call! tool-ctx tc)]
                             (run)))
@@ -927,7 +929,7 @@
             :name      name
             :arguments arguments
             :type      "toolCall"}]
-    (persist-tool-batch! (:ctx tool-ctx) (:session-key tool-ctx) [tc])
+    (persist-tool-batch! (:ctx tool-ctx) (:session-key tool-ctx) (when-let [take! (:take-aside-text! tool-ctx)] (take!)) [tc])
     (let [{:keys [run]} (prepare-tool-call! tool-ctx tc)
           result (run)]
       (persist-tool-result! (:ctx tool-ctx) (:session-key tool-ctx)
@@ -1191,6 +1193,8 @@
                             (reset! current-request (assoc req :messages messages))
                             messages))
             pending-aside* (atom nil)
+            ;; What a provider's own loop heard since its last tool call.
+            heard*         (atom nil)
             resumed-child (when (= :resume (:kind origin))
                             (resumed-child-progress session-key charge))
             live-cycles*  (atom (or (:cycles resumed-child) 0))
@@ -1228,6 +1232,9 @@
                               (reset! pending-aside* nil)
                               (comm/on-cycle-end ch session-key cycle {:outcome :aside :text text :tool-calls tool-calls})
                               (comm/on-aside ch session-key cycle text)))
+            take-aside-text! (fn []
+                               (let [[heard _] (reset-vals! heard* nil)]
+                                 (or heard (:text @pending-aside*))))
             tool-ctx      {:turn-id        *foreman-request-id*
                             :for            (:for charge)
                             :cwd            (:cwd charge)
@@ -1241,6 +1248,7 @@
                             :result-flags   (atom {})
                             :ctx            ctx
                             :end-aside!     end-aside!
+                            :take-aside-text! take-aside-text!
                             :window-cache   window-cache
                             :cycle*         cycle*}
             tool-fn       (partial record-tool-call! tool-ctx)
@@ -1260,7 +1268,7 @@
                                              {:max-loops          cycle-budget
                                               :max-parallel-tools max-parallel
                                               :prepare-tool-call  #(prepare-tool-call! tool-ctx %)
-                                              :on-tool-batch      #(persist-tool-batch! ctx session-key %)
+                                              :on-tool-batch      #(persist-tool-batch! ctx session-key (take-aside-text!) %)
                                               :on-tool-batch-results #(persist-tool-results-in-order! ctx session-key %1 %2 (:result-flags tool-ctx))
                                               :cancelled?         #(bridge/cancelled? session-key)
                                               :after-tools        (fn [req]
@@ -1293,6 +1301,9 @@
                                                                           (update next :messages #(into (vec (butlast %))
                                                                                                        [{:role "assistant" :content text} (last %)]))))))
                                               :on-cycle           on-cycle
+                                              :before-tool-call   (fn [{:keys [text reasoning]}]
+                                                                    (append-reckoning! ctx session-key reasoning)
+                                                                    (when-not (str/blank? text) (reset! heard* text)))
                                               :mid-turn           (mid-turn-hooks ctx session-key)
                                               :api                provider})))
             attempt       (fn []

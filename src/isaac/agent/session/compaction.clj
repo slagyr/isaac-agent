@@ -285,10 +285,12 @@
 
 (defn- tool-pair-message [tool-call-entry tool-result-entry context-window]
   (let [tool-call   (tool-call-content tool-call-entry)
-        result-text (message-text (get-in tool-result-entry [:message :content]))]
+        result-text (message-text (get-in tool-result-entry [:message :content]))
+        said        (message-text (get-in tool-call-entry [:message :content]))]
     (when (and tool-call result-text)
       {:role    "assistant"
-       :content (str "I called tool " (:name tool-call)
+       :content (str (when-not (str/blank? said) (str said "\n\n"))
+                     "I called tool " (:name tool-call)
                       " with id " (:id tool-call)
                       " and arguments " (pr-str (:arguments tool-call))
                       ". The tool result was: " (transcript/truncate-tool-result result-text context-window))})))

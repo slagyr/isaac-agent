@@ -160,9 +160,11 @@
                        prev-msg (when (pos? i) (nth msgs (dec i)))]
                    (cond
                      (tool-call? msg)
-                     (let [tool-calls (extract-tool-calls-from-msg msg)]
-                       {:role       "assistant"
-                        :tool_calls (mapv format-tool-call-for-openai tool-calls)})
+                     (let [tool-calls (extract-tool-calls-from-msg msg)
+                           text       (content->text (:content msg))]
+                       (cond-> {:role       "assistant"
+                                :tool_calls (mapv format-tool-call-for-openai tool-calls)}
+                         (non-blank-text? text) (assoc :content text)))
 
                      (= "toolResult" (:role msg))
                      (let [text    (or (content->text (:content msg)) (str (:content msg)))

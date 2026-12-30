@@ -150,6 +150,17 @@
                   {:type "tool_result" :tool_use_id "tc2" :content "ok"}]
                  (:content user-result))))
 
+    (it "keeps what the model wrote before its tool calls"
+      (let [messages (sut/followup-messages {:messages []} {:content "Checking."}
+                                            [{:id "tc1" :name "read" :arguments {}}] ["ok"])]
+        (should= [{:type "text" :text "Checking."} {:type "tool_use" :id "tc1" :name "read" :input {}}]
+                 (get-in messages [0 :content]))))
+
+    (it "sends no blank text block, which the API rejects"
+      (let [messages (sut/followup-messages {:messages []} {:content "\n"}
+                                            [{:id "tc1" :name "read" :arguments {}}] ["ok"])]
+        (should= ["tool_use"] (mapv :type (get-in messages [0 :content])))))
+
     (it "carries image bytes as a native tool_result block"
       (let [image {:type "image" :media-type "image/png" :bytes 3 :path "/tmp/pixel.png" :data "YWJj"}
             messages (sut/followup-messages {:messages []} nil [{:id "tc1" :name "read" :arguments {}}] [image])]

@@ -24,7 +24,7 @@
 
 (defn- pending-tool-calls [result] (@pending-tool-calls* result))
 (defn- response-tool-calls* [response] (@response-tool-calls** response))
-(defn- execute-pending-tools! [tool-ctx tool-calls] (@execute-pending-tools!* tool-ctx tool-calls))
+(defn- execute-pending-tools! [tool-ctx text tool-calls] (@execute-pending-tools!* tool-ctx text tool-calls))
 (defn- wrap-up-request [request prompt] (@wrap-up-request* request prompt))
 (defn- empty-wrap-up-failure [usage] (@empty-wrap-up-failure* usage))
 (defn- merge-response-usage [usage response] (@merge-response-usage* usage response))
@@ -34,7 +34,7 @@
   (let [pending (or (seq (pending-tool-calls result))
                     (seq (response-tool-calls* (:response result))))]
     (when (seq pending)
-      (let [results  (execute-pending-tools! tool-ctx pending)
+      (let [results  (execute-pending-tools! tool-ctx (:content (or (:response result) result)) pending)
             messages (followup-fn @current-request (or (:response result) result) pending results)]
         (reset! current-request (assoc @current-request :messages messages))))
     (let [wrap-req     (wrap-up-request @current-request (or wrap-up-prompt @wrap-up-nudge*))
@@ -44,7 +44,7 @@
           wrap-content (:content wrap-resp)]
       (reset! current-request wrap-req)
       (if (seq wrap-calls)
-        (let [results  (execute-pending-tools! tool-ctx wrap-calls)
+        (let [results  (execute-pending-tools! tool-ctx wrap-content wrap-calls)
               messages (followup-fn wrap-req wrap-resp wrap-calls results)
               note-req (assoc (assoc wrap-req :messages messages) :tools [])
               note-resp (chat-fn note-req)

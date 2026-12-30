@@ -232,13 +232,17 @@
   "Build the next iteration's :messages vector for the Anthropic Messages API.
    Pairs tool_use blocks (in an assistant message) with tool_result blocks
    (in a single user message)."
-  [request _response tool-calls tool-results]
-  (let [assistant-msg {:role    "assistant"
-                       :content (mapv (fn [tc]
-                                        {:type  "tool_use"
-                                         :id    (:id tc)
-                                         :name  (:name tc)
-                                         :input (:arguments tc)})
+  [request response tool-calls tool-results]
+  (let [text          (:content response)
+        assistant-msg {:role    "assistant"
+                       :content (into (if (and (string? text) (not (str/blank? text)))
+                                        [{:type "text" :text text}]
+                                        [])
+                                      (map (fn [tc]
+                                             {:type  "tool_use"
+                                              :id    (:id tc)
+                                              :name  (:name tc)
+                                              :input (:arguments tc)}))
                                       tool-calls)}
         tool-result   {:role    "user"
                        :content (followup/map-tool-results tool-calls tool-results

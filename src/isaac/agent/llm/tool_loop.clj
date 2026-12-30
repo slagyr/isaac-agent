@@ -197,6 +197,10 @@
       :after-tools        optional (fn [request] -> request-or-unavailable)
                           after tools + followup, before the next chat-fn.
                           A returned :unavailable? / :error map stops the loop.
+      :before-tool-call   for a provider driver only: called just before
+                          tool-fn with {:text :reasoning}, what the model wrote
+                          and thought since its last call. The drive stores it;
+                          the driver leaves that reasoning out of :on-cycle.
       :mid-turn           for a provider driver only: hands it input that arrives
                           while its model works. :waiting (fn [] -> [{:id :content}])
                           lists it, :on-waiting (fn [f] -> stop-fn) announces it, and

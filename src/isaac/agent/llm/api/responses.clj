@@ -47,13 +47,14 @@
                 (->responses-output content))}
 
     (and (= "assistant" role) (seq tool_calls))
-    (mapv (fn [tc]
-            {:type      "function_call"
-             :call_id   (or (:id tc) (get-in tc [:function :id]))
-             :name      (or (:name tc) (get-in tc [:function :name]))
-             :arguments (or (when (string? (:arguments tc)) (:arguments tc))
-                            (get-in tc [:function :arguments])
-                            "{}")})
+    (into (if (and (string? content) (not (str/blank? content))) [{:role role :content content}] [])
+          (map (fn [tc]
+                 {:type      "function_call"
+                  :call_id   (or (:id tc) (get-in tc [:function :id]))
+                  :name      (or (:name tc) (get-in tc [:function :name]))
+                  :arguments (or (when (string? (:arguments tc)) (:arguments tc))
+                                 (get-in tc [:function :arguments])
+                                 "{}")}))
           tool_calls)
 
     :else

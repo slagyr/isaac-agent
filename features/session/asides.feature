@@ -19,7 +19,6 @@ Feature: What the crew says between steps is kept
       | text | All hatches are closed. |           |                        | echo  |
     When the user sends "Check the ship" on session "logbook"
 
-  @wip
   Scenario: text written before a tool call is stored with that call
     Then session "logbook" has 5 transcript entries
     And session "logbook" has transcript matching:
@@ -29,7 +28,6 @@ Feature: What the crew says between steps is kept
       | message | toolResult   | #"(?s).*hi.*"           |                         |                         |
       | message | assistant    | All hatches are closed. |                         |                         |
 
-  @wip
   Scenario: an OpenAI-style model is shown what it said before a tool call
     When the prompt for session "logbook" is built for provider "openai"
     Then the prompt messages contain a tool call with:

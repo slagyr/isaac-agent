@@ -795,3 +795,11 @@
 
 
   )
+
+(describe "message-tokens"
+
+  (it "counts the text and the tool call it came with"
+    (let [text {:type "text" :text "The bilge is dry."}
+          call {:type "toolCall" :id "c1" :name "exec__run" :arguments {:command "echo hello from the hold"}}
+          size #(sut/message-tokens {:role "assistant" :content %})]
+      (should= (+ (size [text]) (size [call])) (size [text call])))))
