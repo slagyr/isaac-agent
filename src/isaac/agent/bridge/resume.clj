@@ -11,6 +11,7 @@
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.session.store.impl-common :as store-common]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.tool.monitor :as monitor]
     [isaac.agent.turn.queue :as queue])
   (:import
     (java.time Instant)))
@@ -338,8 +339,9 @@
         _          (sweep-orphaned-suspended! root markers now-ms)
         ;; A process can die after claiming a request but before creating a
         ;; session marker. Requeue that exact record for the normal worker.
+        records    (binding [queue/*root* root] (queue/all-turns))
         _          (binding [queue/*root* root]
-                     (doseq [record (queue/all-turns)
+                     (doseq [record records
                              :when (and (= :running (:state record))
                                         (not= :subagent (get-in record [:origin :kind]))
                                         (not (some #(same-session? (:session-id %) record) markers)))]
@@ -353,6 +355,8 @@
                             :dropped  0}
                            markers)]
     (fail-orphaned-subagents! root markers)
+    (binding [queue/*root* root]
+      (doseq [record records] (monitor/recover! record)))
     (log/info :resume/scan-complete
               :markers (:markers summary)
               :requeued (:requeued summary)

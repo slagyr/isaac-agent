@@ -1,7 +1,6 @@
 Feature: Follow a running command from the issuing chat
   A crew can finish its turn and still hear about progress before a command ends.
 
-  @wip
   Scenario: progress wakes the chat before the final result
     Given default Grover setup
     And the following sessions exist:

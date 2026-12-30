@@ -6,7 +6,7 @@
     [isaac.agent.tool.builtin :as sut]
     [isaac.agent.tool.grep :as grep]
     [isaac.agent.tool.registry :as registry]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [describe around it before after should= should-contain should]]))
 
 (describe "Built-in tool registration"
 
@@ -21,6 +21,9 @@
     (sut/register-all! #{:exec/run})
     (let [spec (first (registry/all-tools))]
       (should= "exec__run" (:name spec))
+      (should= "boolean" (get-in spec [:parameters :properties "monitor" :type]))
+      (should= ["list" "stop"] (get-in spec [:parameters :properties "monitor_action" :enum]))
+      (should= "string" (get-in spec [:parameters :properties "handle" :type]))
       (should= "boolean" (get-in spec [:parameters :properties "background" :type]))))
 
   (it "registers only the explicitly allowed tools when an allow list is provided"

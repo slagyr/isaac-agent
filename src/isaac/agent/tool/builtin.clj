@@ -127,13 +127,15 @@
                                     :required   ["query"]}
                       :handler     #'memory/memory-search-tool}
    "exec__run"       {:name        "exec__run"
-                      :description "Execute a shell command. For long jobs set background=true and return to the user. The exit code and output tail arrive automatically on this session. Do not poll."
+                      :description "Execute a shell command. Use background=true for one completion report or monitor=true with timeout for progress. Return to the user without polling."
                       :parameters  {:type       "object"
-                                    :properties {"command" {:type "string" :description "Command to run"}
+                                    :properties {"command" {:type "string" :description "Command to run, required unless using monitor_action"}
                                                  "workdir" {:type "string" :description "Working directory"}
                                                  "background" {:type "boolean" :description "Return a handle immediately and report completion once. Up to 4 jobs per session while Isaac stays running."}
-                                                 "timeout" {:type "integer" :description "Timeout in ms. Default 30000, background maximum 1800000."}}
-                                    :required   ["command"]}
+                                                 "monitor" {:type "boolean" :description "Return a handle and send up to ten progress batches, then the result. Requires timeout. Do not combine with background."}
+                                                 "monitor_action" {:type "string" :enum ["list" "stop"] :description "List this session's active monitors or stop one by handle. Omit command."}
+                                                 "handle" {:type "string" :description "Monitor handle to stop"}
+                                                 "timeout" {:type "integer" :description "Timeout in ms. Default 30000. Background and monitor maximum 1800000."}}}
                       :timeout-ms  #'exec/registry-timeout-ms
                       :handler     #'exec/exec-tool}
    "timer__set" {:name "timer__set"

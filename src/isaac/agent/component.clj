@@ -8,6 +8,7 @@
     [isaac.foundation.component.protocol :as component]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.tool.exec :as exec]
     [isaac.agent.turn.worker :as turn]))
 
 (def ^:private default-suspend-timeout-ms 15000)
@@ -44,6 +45,7 @@
       (suspend/suspend! {:session-store registered
                          :timeout-ms    (or (get-in config [:bridge :suspend-timeout-ms])
                                             default-suspend-timeout-ms)})
+      (exec/interrupt-monitors! root)
       (reset! session-store nil))
     this))
 
