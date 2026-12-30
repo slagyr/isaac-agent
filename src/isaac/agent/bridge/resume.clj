@@ -174,6 +174,8 @@
                                                    :from (:from old-record)
                                                    :names-speakers (:names-speakers old-record)
                                                    :for (:for old-record))
+                                 ;; This is a cumulative checkpoint, not a count to add again.
+                                 (some? (:cycles old-record)) (assoc :cycles (:cycles old-record))
                                  (and (nil? old-record) (:delivery-id marker))
                                  (assoc :observer-turn-id (:delivery-id marker)))))]
             (when (and old-record new-record)

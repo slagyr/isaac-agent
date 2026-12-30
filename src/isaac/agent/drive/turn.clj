@@ -1069,6 +1069,26 @@
                               (map #(str "Tool server " % " is unavailable this turn; its tools are not offered.")
                                    servers))))))
 
+(defn- resumed-child-progress [session-key {:keys [turn-id held-id]}]
+  (when turn-id
+    (try
+      (let [session-id  (store/canonical-session-key session-key)
+            records     (filter #(= session-id (store/canonical-session-key (:session %)))
+                                (turn-queue/all-turns))
+            original    (some #(when (and (= turn-id (:id %))
+                                         (= :subagent (get-in % [:origin :kind]))) %) records)
+            replacement (some #(when (and (= turn-id (:observer-turn-id %))
+                                         (or (nil? held-id) (= held-id (:id %)))
+                                         (= :resume (get-in % [:origin :kind]))
+                                         (not= :finished (:state %))) %) records)]
+        (when (and original replacement)
+          {:id (:id replacement)
+           :cycles (max (or (:cycles original) 0) (or (:cycles replacement) 0))}))
+      (catch InterruptedException t (throw t))
+      (catch Exception t
+        (log/warn :turn/live-cycle-stamp-failed :session session-key :ex-class (.getName (class t)))
+        nil))))
+
 (defn- execute-llm-turn!
   "Build the chat request, drive the tool-loop, and persist the final
    assistant response. Tool pairs are written mid-loop by record-tool-call!.
@@ -1170,24 +1190,8 @@
                             (reset! current-request (assoc req :messages messages))
                             messages))
             pending-aside* (atom nil)
-            resumed-child (when (and (= :resume (:kind origin)) (:turn-id charge))
-                            (try
-                              (let [records     (turn-queue/all-turns)
-                                    original    (some #(when (and (= (:turn-id charge) (:id %))
-                                                                 (= session-key (:session %))
-                                                                 (= :subagent (get-in % [:origin :kind]))) %) records)
-                                    replacement (some #(when (and (= (:turn-id charge) (:observer-turn-id %))
-                                                                 (= session-key (:session %))
-                                                                 (= :resume (get-in % [:origin :kind]))
-                                                                 (not= :finished (:state %))) %) records)]
-                                (when (and original replacement)
-                                  {:id (:id replacement)
-                                   :cycles (max (or (:cycles original) 0) (or (:cycles replacement) 0))}))
-                              (catch InterruptedException t (throw t))
-                              (catch Exception t
-                                (log/warn :turn/live-cycle-stamp-failed
-                                          :session session-key :ex-class (.getName (class t)))
-                                nil)))
+            resumed-child (when (= :resume (:kind origin))
+                            (resumed-child-progress session-key charge))
             live-cycles*  (atom (or (:cycles resumed-child) 0))
             on-cycle      (fn [phase n response-or-req]
                             (let [cycle {:n n :model (:model @active*) :origin (:origin charge)}]

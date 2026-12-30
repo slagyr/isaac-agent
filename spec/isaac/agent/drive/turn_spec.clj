@@ -2852,6 +2852,24 @@
       (should= 5 (:cycles @new))
       (should= 1 @scans)))
 
+  (it "counts a child's resumed cycle under its canonical id without borrowing another session's cycles"
+    (log/capture-logs
+      (helper/create-session! test-dir "Candid Tarn" {:crew "main" :model "test-model"})
+      (turn-queue/enqueue! {:id "child-handle" :session "Candid Tarn" :state :finished
+                            :resumed-by "resume-2" :cycles 2 :origin {:kind :subagent :parent "bridge"}})
+      (turn-queue/enqueue! {:id "unrelated" :session "other-tarn" :state :running :cycles 99
+                            :observer-turn-id "child-handle" :origin {:kind :resume}})
+      (turn-queue/enqueue! {:id "resume-2" :session "candid-tarn" :state :running
+                            :resumes "child-handle" :observer-turn-id "child-handle" :origin {:kind :resume}})
+      (with-redefs [tool-loop/run (queued-loop [{:content "Three moorings." :model "test-model"
+                                                :tool-calls [] :stop-reason :end-turn}])]
+        (#'sut/execute-llm-turn! "candid-tarn" "go"
+          (base-execution-ctx (->TestProvider "test" {})
+                              {:model "test-model" :soul "s" :crew "main" :comm null-comm/channel
+                               :context-window 128000 :origin {:kind :resume}
+                               :held-id "resume-2" :turn-id "child-handle"})))
+      (should= [2 3 99] (mapv #(-> (turn-queue/read-held %) :cycles) ["child-handle" "resume-2" "unrelated"]))))
+
   (it "keeps a cumulative live count when a fallback starts cycle one again"
     (helper/create-session! test-dir "scout" {:crew "main" :model "test-model"})
     (let [writes (atom [])

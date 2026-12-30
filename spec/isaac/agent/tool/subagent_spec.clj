@@ -10,6 +10,7 @@
     [isaac.agent.turn.queue :as queue]
     [isaac.agent.turn.store :as turn-store]
     [isaac.foundation.fs :as fs]
+    [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.bridge.cancellation :as cancellation]
     [cheshire.core :as json]
@@ -123,6 +124,33 @@
       (should= [{:handle "old-child" :crew "scout" :model "parrot"
                  :state "running" :cycles 4}]
                (:children (json/parse-string (:result (sut/list-tool {"session_key" "bridge"})) true)))))
+
+  (it "ignores an unrelated session's record when listing and completing a resumed child"
+    (log/capture-logs
+      (let [root "/test/isolated-child"
+            delivered (atom [])
+            observer ((sut/observer-factory) ["bridge" "Candid Tarn" "scout" "parrot"])]
+        (nexus/-with-nexus {:root root :fs (fs/mem-fs)}
+          (let [old (queue/enqueue! {:id "old" :session "Candid Tarn" :state :finished :outcome :interrupted
+                                     :cycles 1 :origin {:kind :subagent :parent "bridge"}})
+                new (queue/enqueue! {:id "new" :session "candid-tarn" :state :running :cycles 3
+                                     :observer-turn-id (:id old) :origin {:kind :resume}
+                                     :created-at "2026-12-09T10:00:00Z"})
+                other (queue/enqueue! {:id "other" :session "other-tarn" :state :running :cycles 99
+                                       :observer-turn-id (:id old) :origin {:kind :resume}
+                                       :created-at "2026-12-09T10:01:00Z"})]
+            (with-redefs [bounds/root (constantly root)
+                          bounds/session-store (constantly :store)
+                          store/get-session (fn [_ _] {:crew "scout" :model "parrot"})
+                          submit/submit! (fn [request] (swap! delivered conj request))]
+              (let [listed (json/parse-string (:result (sut/list-tool {"session_key" "bridge"})) true)]
+                (should= 3 (get-in listed [:children 0 :cycles])))
+              (observer/on-turn-ended observer {:request-id (:id old) :content "Three moorings."
+                                                :result {:origin {:kind :resume} :usage {:requests 1}}} :ok)
+              (should= 3 (:cycles (queue/read-held (:id old))))
+              (should= :finished (:state (queue/read-held (:id new))))
+              (should= other (queue/read-held (:id other)))
+              (should= 1 (count @delivered))))))))
 
   (it "does not invent a count for a resumed child before its first cycle"
     (let [started (str (.minusSeconds (java.time.Instant/now) 90))]

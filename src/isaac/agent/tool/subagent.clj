@@ -38,10 +38,15 @@
        (not (and (:resumed-by record)
                  (= :cancelled (:outcome (queue/read-held (:resumed-by record))))))))
 
-(defn- finish-replacement! [id outcome]
+(defn- replacement-for? [id session record]
+  (and (= id (:observer-turn-id record))
+       (= :resume (get-in record [:origin :kind]))
+       (= (store/canonical-session-key session)
+          (store/canonical-session-key (:session record)))))
+
+(defn- finish-replacement! [id session outcome]
   (when-let [replacement (->> (queue/all-turns)
-                              (filter #(and (= id (:observer-turn-id %))
-                                            (= :resume (get-in % [:origin :kind]))
+                              (filter #(and (replacement-for? id session %)
                                             (= :running (:state %))))
                               (sort-by (juxt :created-at :id))
                               last)]
@@ -59,7 +64,7 @@
                            (if (= :resume (get-in result [:origin :kind]))
                              (reduce max 0 (keep :cycles
                                                  (filter #(or (= (:request-id ctx) (:id %))
-                                                              (= (:request-id ctx) (:observer-turn-id %)))
+                                                              (replacement-for? (:request-id ctx) child %))
                                                          (queue/all-turns))))
                               0))
               usage   (:usage result)
@@ -72,14 +77,14 @@
             (when (queue/transition-turn! (:request-id ctx) completable?
                                           {:state :finished :cycles cycles :tokens tokens :outcome status})
               (when (= :resume (get-in result [:origin :kind]))
-                (finish-replacement! (:request-id ctx) status))
+                (finish-replacement! (:request-id ctx) child status))
               (log/info :subagent/ended :parent parent :session child :crew crew :model model
                         :cycles cycles :tokens tokens :outcome (name status))
               (deliver! parent child crew model
                         (cond-> (assoc ctx :cycles cycles) (= :cancelled status) (assoc :content "Child cancelled.")))))))
       (on-turn-died [_ ctx reason]
         (when (queue/transition-turn! (:request-id ctx) completable? {:state :finished :outcome :failed})
-          (finish-replacement! (:request-id ctx) :failed)
+          (finish-replacement! (:request-id ctx) child :failed)
           (log/info :subagent/ended :parent parent :session child :crew crew :model model
                     :cycles 0 :tokens 0 :outcome "failed")
           (deliver! parent child crew model (assoc ctx :content (str "Child failed: " reason))))))))
@@ -89,11 +94,11 @@
         originals (into {} (map (juxt :id identity)
                                 (filter #(= :subagent (get-in % [:origin :kind])) records)))
         replacements (->> records
-                          (filter #(and (= :resume (get-in % [:origin :kind]))
-                                        (not= :finished (:state %))
+                          (filter #(and (not= :finished (:state %))
                                         (when-let [original (get originals (:observer-turn-id %))]
-                                          (or (not= :finished (:state original))
-                                              (= :interrupted (:outcome original))))))
+                                          (and (replacement-for? (:id original) (:session original) %)
+                                               (or (not= :finished (:state original))
+                                                   (= :interrupted (:outcome original)))))))
                           (sort-by (juxt :created-at :id))
                           (map (juxt :observer-turn-id identity))
                           (into {}))]

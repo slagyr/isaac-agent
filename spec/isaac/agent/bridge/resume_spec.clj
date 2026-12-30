@@ -1,10 +1,13 @@
 (ns isaac.agent.bridge.resume-spec
   (:require
+    [cheshire.core :as json]
     [isaac.agent.bridge.core :as bridge]
     [isaac.agent.bridge.resume :as sut]
+    [isaac.agent.bridge.suspend :as suspend]
+    [isaac.agent.llm.api.grover :as grover]
     [isaac.agent.tool.fs-bounds]
-    [isaac.agent.tool.subagent]
-    [isaac.agent.turn.submit]
+    [isaac.agent.tool.subagent :as subagent]
+    [isaac.agent.turn.submit :as submit]
     [isaac.foundation.config.api :as config]
     [isaac.agent.drive.observer :as observer]
     [isaac.agent.drive.turn :as drive-turn]
@@ -18,7 +21,8 @@
     [isaac.agent.spec-helper :as foundation-helper]
     [isaac.agent.turn.queue :as queue]
     [isaac.agent.turn.worker :as worker]
-    [speclj.core :refer :all])
+    [speclj.core :refer [around describe it should should-contain should-not should-not-be-nil
+                         should-not-contain should=]])
   (:import
     (java.time Instant)))
 
@@ -168,6 +172,58 @@
           (should= (:id replacement) (:resumed-by (queue/read-held first-id)))
           (should= first-id (:resumed-by (queue/read-held "child-handle")))
           (should= :running (:state (queue/read-held "other-turn")))))))
+
+  (it "reports three cycles on the original child handle after two shutdowns"
+    (let [cfg {:defaults {:frequencies {:crew "main"} :crew {:model "grover"}}
+               :crew {"main" {:model :grover :soul "You are a watchkeeper."}}
+               :models {"grover" {:model "echo" :provider :grover :context-window 32768}}
+               :providers {:grover {:api :grover :auth "none"}}}
+          ss (store/registered-store)
+          opts {:session-store ss :root test-root :cfg cfg}
+          child "Candid Tarn"
+          child-id "candid-tarn"
+          handle "child-handle"
+          deliveries (atom [])]
+      (config/dangerously-install-config! cfg "spec")
+      (helper/create-session! test-root child {:config cfg})
+      (grover/install-test-fixture!)
+      (grover/reset-queue!)
+      (grover/enqueue! [{:type "text" :content "Still surveying." :wait true}
+                        {:type "text" :content "Still counting." :wait true}
+                        {:type "text" :content "Three moorings."}])
+      (try
+        (with-redefs [submit/submit! (fn [request] (swap! deliveries conj request))]
+          (queue/enqueue! {:id handle :session child :input "Count moorings." :state :queued
+                           :origin {:kind :subagent :parent "bridge"}
+                           :observers [[:subagent "bridge" child "main" "grover"]]})
+          (doseq [waiting-session [child child-id]]
+            (worker/tick!)
+            (foundation-helper/await-condition #(grover/waiting? waiting-session) 5000)
+            (should (grover/waiting? waiting-session))
+            (suspend/suspend! {:session-store ss :timeout-ms 5000})
+            (worker/await-idle!)
+            (should= [] @deliveries)
+            (sut/resume-interrupted-turns! opts))
+          (worker/tick!)
+          (worker/await-idle!)
+          (sut/resume-interrupted-turns! opts)
+          (worker/tick!)
+          (worker/await-idle!)
+          (should= 3 (count (grover/requests)))
+          (let [children (-> (subagent/list-tool {"session_key" "bridge" "session_store" ss "state_dir" test-root})
+                             :result (json/parse-string true) :children)
+                ended (filter #(= :subagent/ended (:event %)) @log/captured-logs)]
+            (should= child (:session (queue/read-held handle)))
+            (should= [{:handle handle :state "done" :cycles 3}]
+                     (mapv #(select-keys % [:handle :state :cycles]) children))
+            (should= [3] (mapv :cycles ended))
+            (should= [(str "subagent-" child "-" handle)] (mapv :id @deliveries))
+            (should (re-find #"(?s)^Three moorings\..*cycles: 3 .*" (:prompt (first @deliveries))))))
+        (finally
+          (grover/reset-queue!)
+          (worker/await-idle!)
+          (suspend/clear!)
+          (config/dangerously-install-config! nil "spec")))))
 
   (it "enqueues an interrupted comm turn on the turn queue instead of driving it on the scan thread"
     (helper/create-session! test-root "logbook")

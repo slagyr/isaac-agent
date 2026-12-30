@@ -250,7 +250,6 @@ Feature: Subagent control
       | -2     | message | user         | #"(?s).*Three moorings\..*" |
       | -1     | message | assistant    | Noted.                      |
 
-  @wip
   Scenario: a child interrupted after a tool call counts its cycles across shutdown
     Given the crew "main" allows tools: "fs/read"
     And the following model responses are queued:
