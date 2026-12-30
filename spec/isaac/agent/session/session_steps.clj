@@ -1848,15 +1848,11 @@
              (not (some grover/waiting? (keys (g/get :turn-futures-by-session)))))
     (turn-worker/await-idle!)))
 
-(defn- transcript-matching-failures
-  "Pure(ish) check: awaits any in-process turn machinery, then returns the
-   list of table-vs-transcript mismatches (empty when it matches). Shared by
-   the synchronous assertion and the polling 'within N seconds' variant so
-   both use exactly one matching implementation."
+(defn- transcript-mismatches
+  "The table-vs-transcript mismatches as the transcript stands now (empty when
+   it matches). Shared by the synchronous assertion and the polling 'within N
+   seconds' variant so both use exactly one matching implementation."
   [transcript-fn key-str table]
-  (await-transcript-turn! key-str)
-  (await-acp-turn!)
-  (await-completed-turn-work! key-str)
   (let [table (normalize-transcript-table table)
         transcript (with-feature-fs #(transcript-fn key-str))
          explicit-idx? (some #(contains? % "#index") (map #(zipmap (:headers table) %) (:rows table)))
@@ -1884,6 +1880,14 @@
                        (transcript-match-result table transcript))]
      (:failures result)))
 
+(defn- transcript-matching-failures
+  "Awaits any in-process turn machinery, then checks the transcript."
+  [transcript-fn key-str table]
+  (await-transcript-turn! key-str)
+  (await-acp-turn!)
+  (await-completed-turn-work! key-str)
+  (transcript-mismatches transcript-fn key-str table))
+
 (defn- session-transcript-matching* [transcript-fn key-str table]
   (g/should= [] (transcript-matching-failures transcript-fn key-str table)))
 
@@ -1894,13 +1898,14 @@
   "Polls the transcript every 1ms, up to n seconds, until it matches the
    table — for turns that finish on a background scheduler tick rather than
    one this process awaited directly (e.g. the production turn-queue tick,
-   isaac-2lc4). Asserts once more after the wait so a genuine timeout raises
+   isaac-2lc4). Never waits for a turn to end, so it can look at one that is
+   still running. Asserts once more after the wait so a genuine timeout raises
    the real mismatch instead of a generic 'condition never became true'."
   [n key-str table]
   (helper/await-condition
-    #(empty? (transcript-matching-failures get-transcript key-str table))
+    #(empty? (transcript-mismatches get-transcript key-str table))
     (* 1000 n))
-  (session-transcript-matching* get-transcript key-str table))
+  (g/should= [] (transcript-mismatches get-transcript key-str table)))
 
 (defn session-active-transcript-matching [key-str table]
   (session-transcript-matching* get-active-transcript key-str table))

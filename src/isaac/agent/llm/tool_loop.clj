@@ -197,6 +197,11 @@
       :after-tools        optional (fn [request] -> request-or-unavailable)
                           after tools + followup, before the next chat-fn.
                           A returned :unavailable? / :error map stops the loop.
+      :mid-turn           for a provider driver only: hands it input that arrives
+                          while its model works. :waiting (fn [] -> [{:id :content}])
+                          lists it, :on-waiting (fn [f] -> stop-fn) announces it, and
+                          :absorb! (fn [item answer-or-nil]) records that the model
+                          read it, after storing the answer it had already given.
       :api                optional Api instance; when its config has
                           :drives-tool-loop? true, `run` dispatches to the
                           installed provider driver instead of the default loop.

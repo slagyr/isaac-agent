@@ -80,6 +80,7 @@
                                        :state        :waiting-session
                                        :id           (:turn-id charge)}))]
     (log/info :turn/waiting :session (:session-key charge) :held-id (:id record) :key (:coalesce-key charge))
+    (turn-queue/announce-waiting! (:session-key charge))
     {:dispatched? false :reason :waiting-session :held-id (:id record)}))
 
 (defn- reply-chunk [result]

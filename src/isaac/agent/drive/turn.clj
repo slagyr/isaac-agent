@@ -989,39 +989,77 @@
   (or (= :resume (get-in ctx [:charge :origin :kind]))
       (true? (some-> (:session-store ctx) (store/get-turn-marker session-key) :suspended))))
 
-(defn- absorb-waiting! [ctx session-key request & [before-append!]]
+(defn- mid-turn-root [charge]
+  (or (:root charge) (nexus/get :root) (loader/root)))
+
+(defn- waiting-input
+  "The requests waiting on this session that the running turn may take in."
+  [ctx session-key]
   (let [{:keys [charge]} ctx
-        mode (or (get-in charge [:crew-cfg :mid-turn-input]) :join)
-        root (or (:root charge) (nexus/get :root) (loader/root))
-        records (binding [turn-queue/*root* root]
-                  (->> (turn-queue/waiting-groups session-key)
-                       (mapcat identity)
-                       (filter #(or (and (= :join mode) (not (resuming-turn? ctx session-key)))
-                                     (= :subagent (get-in % [:origin :kind]))))))
-        absorbed (binding [turn-queue/*root* root]
-                   (keep (fn [record]
-                           (when-let [claimed (turn-queue/claim! (:id record))]
-                             (turn-queue/update-turn! (:id claimed) {:state :absorbed :outcome :ok})
-                             (turn-queue/forget-live-comm! (:id claimed))
-                             claimed)) records))]
+        mode (or (get-in charge [:crew-cfg :mid-turn-input]) :join)]
+    (binding [turn-queue/*root* (mid-turn-root charge)]
+      (->> (turn-queue/waiting-groups session-key)
+           (mapcat identity)
+           (filterv #(or (and (= :join mode) (not (resuming-turn? ctx session-key)))
+                         (= :subagent (get-in % [:origin :kind]))))))))
+
+(defn- mark-absorbed!
+  "Claims a waiting request for the running turn. Nil when something else got it first."
+  [ctx record]
+  (binding [turn-queue/*root* (mid-turn-root (:charge ctx))]
+    (when-let [claimed (turn-queue/claim! (:id record))]
+      (turn-queue/update-turn! (:id claimed) {:state :absorbed :outcome :ok})
+      (turn-queue/forget-live-comm! (:id claimed))
+      claimed)))
+
+(defn- store-absorbed! [ctx session-key records]
+  (doseq [record records]
+    (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)
+                                              :attachments (:attachments record)
+                                              :names-speakers (:names-speakers record)}
+                                       (= :timer (get-in record [:origin :kind]))
+                                       (assoc :origin {:kind :timer :handle (:id record)}))))
+  (log/info :turn/absorbed :session session-key :count (count records)))
+
+(defn- mid-turn-content
+  "What the model reads for input that arrived mid-turn. A person may be
+   helping, redirecting or calling the task off, so their label says so
+   (isaac-yghz). Anything else informs the task and does not change it."
+  [record]
+  (let [kind   (get-in record [:origin :kind])
+        sender (or (get-in record [:from :id]) "person")]
+    (str (cond
+           (= :subagent kind)
+           (str "New information arrived during this turn (not a new task): subagent result "
+                (or (get-in record [:from :id]) (:id record)) " " (pr-str (:stats record)))
+
+           (= :timer kind)
+           (str "New information arrived during this turn (not a new task): new message from " sender)
+
+           :else
+           (str "A message from " sender " arrived during this turn. It may add to the task, change it or stop it. "
+                "Where it conflicts with earlier instructions, follow the newest message:"))
+         "\n" (:input record))))
+
+(defn- absorb-waiting! [ctx session-key request & [before-append!]]
+  (let [absorbed (into [] (keep #(mark-absorbed! ctx %)) (waiting-input ctx session-key))]
     (when (seq absorbed)
       (when before-append! (before-append!))
-      (doseq [record absorbed]
-        (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)
-                                                  :attachments (:attachments record)
-                                                   :names-speakers (:names-speakers record)}
-                                           (= :timer (get-in record [:origin :kind]))
-                                           (assoc :origin {:kind :timer :handle (:id record)}))))
-      (log/info :turn/absorbed :session session-key :count (count absorbed))
-      (update request :messages into
-              (mapv (fn [record]
-                      {:role "user"
-                       :content (str "New information arrived during this turn (not a new task): "
-                                     (if (= :subagent (get-in record [:origin :kind]))
-                                       (str "subagent result " (or (get-in record [:from :id]) (:id record))
-                                            " " (pr-str (:stats record)))
-                                       (str "new message from " (or (get-in record [:from :id]) "person")))
-                                     "\n" (:input record))}) absorbed)))))
+      (store-absorbed! ctx session-key absorbed)
+      (update request :messages into (mapv (fn [record] {:role "user" :content (mid-turn-content record)}) absorbed)))))
+
+(defn- mid-turn-hooks
+  "For a provider that runs its own tool loop: how it hands waiting input to a
+   model that is already working (isaac-vsed). A request stays waiting until
+   :absorb! says the model read it, so a turn that ends first loses nothing."
+  [ctx session-key]
+  {:waiting    (fn [] (mapv (fn [record] {:id (:id record) :content (mid-turn-content record) :record record})
+                            (waiting-input ctx session-key)))
+   :on-waiting (fn [f] (turn-queue/on-waiting! session-key f))
+   :absorb!    (fn [{:keys [record]} answer]
+                 (when answer
+                   (append-message! ctx session-key {:role "assistant" :content answer}))
+                 (store-absorbed! ctx session-key [(or (mark-absorbed! ctx record) record)]))})
 
 (defn- turn-guidance [ctx]
   (let [servers (:unavailable-tool-servers ctx)
@@ -1250,6 +1288,7 @@
                                                                           (update next :messages #(into (vec (butlast %))
                                                                                                        [{:role "assistant" :content text} (last %)]))))))
                                               :on-cycle           on-cycle
+                                              :mid-turn           (mid-turn-hooks ctx session-key)
                                               :api                provider})))
             attempt       (fn []
                             (let [first-result (run-loop @current-request)

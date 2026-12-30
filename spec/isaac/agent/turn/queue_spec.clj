@@ -35,6 +35,21 @@
              (select-keys (sut/read-held "berth-1")
                           [:id :session :resource-pools :input :state])))
 
+  (it "announces a waiting request to that session's listener until it stops listening"
+    (let [heard (atom 0)
+          stop! (sut/on-waiting! "harbor" #(swap! heard inc))]
+      (sut/announce-waiting! "harbor")
+      (sut/announce-waiting! "lagoon")
+      (should= 1 @heard)
+      (stop!)
+      (sut/announce-waiting! "harbor")
+      (should= 1 @heard)))
+
+  (it "keeps going when a listener throws"
+    (let [stop! (sut/on-waiting! "harbor" #(throw (IllegalStateException. "gone")))]
+      (sut/announce-waiting! "harbor")
+      (stop!)))
+
   (it "keeps the speaker-naming choice on a held turn"
     (let [record (sut/enqueue! {:id "named" :input "Cordelia: Leave harbor"
                                 :names-speakers true :from {:kind :handle :id "cordelia-7"}})]

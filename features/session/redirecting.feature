@@ -8,7 +8,6 @@ Feature: A person can redirect a running turn by sending a message
   Background:
     Given default Grover setup
 
-  @wip
   Scenario: a person's message to a running turn is labelled as able to change or stop the task
     Given the built-in tools are registered
     And the crew "main" allows tools: "exec/run"

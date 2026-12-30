@@ -3480,3 +3480,45 @@
                  (-> (:message (last (store/get-transcript ss "absorbed-harbor")))
                      (select-keys [:role :content :from :names-speakers])
                      (update :content (fn [blocks] (get-in blocks [0 :text])))))))))
+
+(describe "mid-turn input label"
+  (it "lets a person's message change or stop the task"
+    (let [text (#'sut/mid-turn-content {:id "t1" :input "stop" :from {:kind :handle :id "cordelia"}})]
+      (should (str/includes? text "from cordelia arrived during this turn"))
+      (should (str/includes? text "add to the task, change it or stop it"))
+      (should (str/includes? text "follow the newest message"))
+      (should (str/ends-with? text "\nstop"))))
+
+  (it "keeps a subagent result and a timer from reading as a change of task"
+    (doseq [kind [:subagent :timer]]
+      (let [text (#'sut/mid-turn-content {:id "t1" :input "moored" :origin {:kind kind}})]
+        (should (str/includes? text "(not a new task)"))
+        (should-not (str/includes? text "newest message"))))))
+
+(describe "mid-turn hooks for a provider-driven loop (isaac-vsed)"
+  (around [example]
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (example)))
+
+  (let [setup (fn [crew-cfg]
+                (let [ss (memory-store/create-store)]
+                  (store/open-session! ss "harbor" {:crew "cordelia"})
+                  (binding [turn-queue/*root* "/test"]
+                    (turn-queue/enqueue! {:id "tide-9" :session "harbor" :input "Leave harbor" :state :waiting-session}))
+                  {:ss ss :hooks (#'sut/mid-turn-hooks {:charge {:session-store ss :root "/test" :crew-cfg crew-cfg}} "harbor")}))
+        state (fn [] (binding [turn-queue/*root* "/test"] (:state (turn-queue/read-held "tide-9"))))]
+
+    (it "leaves a listed request waiting until the model has read it"
+      (let [{:keys [hooks]} (setup {})]
+        (should= ["tide-9"] (mapv :id ((:waiting hooks))))
+        (should= :waiting-session (state))))
+
+    (it "stores the answer already given before the message, and marks the request absorbed"
+      (let [{:keys [hooks ss]} (setup {})]
+        ((:absorb! hooks) (first ((:waiting hooks))) "Aye.")
+        (should= :absorbed (state))
+        (should= [] ((:waiting hooks)))
+        (should= ["assistant" "user"]
+                 (->> (store/get-transcript ss "harbor") (keep #(get-in % [:message :role]))))))
+
+    (it "offers nothing from a person in queue mode"
+      (should= [] ((:waiting (:hooks (setup {:mid-turn-input :queue}))))))))

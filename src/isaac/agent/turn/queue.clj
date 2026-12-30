@@ -131,6 +131,33 @@
             []
             waiting)))
 
+;; A running turn that can take input while its model works (a provider-driven
+;; loop) listens here. The announcement is process-local and carries no record:
+;; the store stays the source of truth, and nobody has to poll it (isaac-vsed).
+(defonce ^:private waiting-listeners* (atom {}))
+
+(defn on-waiting!
+  "Calls f, with no arguments, each time a request starts waiting on session.
+   Returns a function that stops the calls."
+  [session f]
+  (let [token (Object.)]
+    (swap! waiting-listeners* assoc-in [session token] f)
+    (fn []
+      (swap! waiting-listeners*
+             (fn [listeners]
+               (let [left (dissoc (get listeners session) token)]
+                 (if (seq left) (assoc listeners session left) (dissoc listeners session)))))
+      nil)))
+
+(defn announce-waiting!
+  "Tells the session's running turn that a request now waits on it."
+  [session]
+  (doseq [f (vals (get @waiting-listeners* session))]
+    (try
+      (f)
+      (catch Exception e
+        (log/warn :turn/waiting-listener-failed :session session :ex-class (.getName (class e)))))))
+
 (defn all-turns []
   (store/list-turns (store/file-store (filesystem) (runtime-root))))
 
