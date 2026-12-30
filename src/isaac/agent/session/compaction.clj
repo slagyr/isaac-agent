@@ -458,7 +458,10 @@
 
 (defn- compaction-tool-fn [key-str]
   (fn [ctx name arguments]
-    (let [result (tool-registry/execute name (assoc arguments "session_key" key-str "state_dir" (:root ctx) "session_store" (:session-store ctx)) memory-tool-names)]
+    (let [result (tool-registry/execute name arguments memory-tool-names nil nil
+                                        {:host-context {:session-key key-str
+                                                        :state-dir (:root ctx)
+                                                        :session-store (:session-store ctx)}})]
       (if (:isError result)
         (str "Error: " (:error result))
         (:result result)))))

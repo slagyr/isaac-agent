@@ -25,6 +25,56 @@ The runtime for Isaac agents and crews. Supplies LLM API adapters, tool executio
 
 Depends on [isaac-foundation](https://github.com/slagyr/isaac-foundation) for core machinery.
 
+## Module authors: tool context
+
+A factory in the `:isaac.agent/tools` berth returns a tool spec. Put
+model-supplied inputs in `:parameters`, and list any Isaac host values the
+tool needs in a separate `:context` set:
+
+```clojure
+(defn lookup-tool-factory [_config]
+  {:description "Look up a record for the calling session."
+   :parameters  {:type "object" :properties {"query" {:type "string"}}
+                 :required ["query"]}
+   :context     #{:session-key :request-id}
+   :handler     (fn [args]
+                  (lookup-record (get args "query")
+                                 (get args "session_key")
+                                 (get args "request_id")))})
+```
+
+Omit `:context` if the handler needs only model arguments. Context is not
+part of the model-facing schema, and model arguments cannot supply these
+reserved names (keyword or string, including dashed and underscored forms).
+The handler receives only context it requested and that the caller supplied.
+For example, compaction supplies the session key, state directory, and session
+store, but not a progress callback.
+
+| `:context` entry | Handler key | Value |
+| --- | --- | --- |
+| `:session-key` | `"session_key"` | Calling session identifier |
+| `:caller-crew` | `"caller_crew"` | Crew running the turn |
+| `:turn-cwd` | `"turn_cwd"` | Turn's working directory |
+| `:request-id` | `"request_id"` | Turn identifier |
+| `:progress!` | `:progress!` | Callback for publishing a progress chunk |
+| `:state-dir` | `"state_dir"` | Isaac state directory override |
+| `:session-store` | `"session_store"` | Session store override |
+| `:fs` | `"fs"` | Filesystem override supplied by a trusted caller |
+
+For trusted code calling `isaac.agent.tool.registry/execute` directly, pass
+host values in the separate options map:
+
+```clojure
+(registry/execute "catalog__lookup" {"query" "chart"}
+                  #{:catalog/lookup} nil nil
+                  {:host-context {:session-key "bridge"}})
+```
+
+Legacy module specs with `:builtin? true` still receive all supplied host
+context. Isaac warns once per tool name per process. To migrate, replace
+`:builtin? true` with the minimum `:context` set the handler uses. Do not add
+context keys to `:parameters`.
+
 ## Development
 
 Sibling checkouts for dev:

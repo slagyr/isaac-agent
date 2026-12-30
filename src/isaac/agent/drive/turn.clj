@@ -884,21 +884,18 @@
                         (throw (ex-info "cancelled" {:type :cancelled})))
                       (let [{:keys [allowed-tools crew module-index tool-count caps]} tool-ctx
                             progress! (fn [chunk] (comm/on-tool-progress ch session-key tc chunk))
-                            args      (cond-> (or (:arguments tc) {})
-                                         true (assoc "session_key" session-key)
-                                         true (assoc "caller_crew" crew)
-                                         (:cwd tool-ctx) (assoc "turn_cwd" (:cwd tool-ctx))
-                                         (:turn-id tool-ctx) (assoc "request_id" (:turn-id tool-ctx))
-                                         true (assoc :progress! progress!))
-                            cache      (:window-cache tool-ctx)
-                            cycle-n    (or (some-> tool-ctx :cycle* deref :n) 1)
+                            host       (cond-> {:session-key session-key :caller-crew crew :progress! progress!}
+                                         (:cwd tool-ctx) (assoc :turn-cwd (:cwd tool-ctx))
+                                         (:turn-id tool-ctx) (assoc :request-id (:turn-id tool-ctx)))
+                            opts       {:host-context host
+                                        :cache (:window-cache tool-ctx)
+                                        :cycle (or (some-> tool-ctx :cycle* deref :n) 1)}
                             raw-result (binding [turn-queue/*delegator* {:crew crew :for (:for tool-ctx)}]
                                          (if-let [parse-error (:arguments-error tc)]
                                            {:isError true
                                             :error (str "Invalid arguments for " (:name tc) ": " parse-error)}
-                                           (if cache
-                                             (tool-registry/execute (:name tc) args allowed-tools module-index caps cache cycle-n)
-                                             (tool-registry/execute (:name tc) args allowed-tools module-index caps))))]
+                                           (tool-registry/execute (:name tc) (:arguments tc)
+                                                                  allowed-tools module-index caps opts)))]
                         (when (= :cancelled (:error raw-result))
                           (when (compare-and-set! tool-state :running :cancelled)
                             (comm/on-tool-cancel ch session-key tc))

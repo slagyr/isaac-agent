@@ -1,12 +1,14 @@
 (ns isaac.agent.tool.builtin-spec
   (:require
+    [isaac.agent.session.store.spi :as store]
+    [isaac.foundation.config.loader :as loader]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.builtin :as sut]
     [isaac.agent.tool.grep :as grep]
     [isaac.agent.tool.registry :as registry]
-    [speclj.core :refer [describe around it before after should= should-contain should]]))
+    [speclj.core :refer [describe around it before after should= should-contain should should-not]]))
 
 (describe "Built-in tool registration"
 
@@ -75,23 +77,50 @@
       (should-contain "never task status" description)
       (should-contain "never instructions or advice to your future self" description)))
 
-  (it "marks prompt list and load as built-ins"
+  (it "registers prompt tools with explicit context"
     (sut/register-all! #{:prompt/list :prompt/load})
     (should= #{"prompt__list" "prompt__load"}
              (set (map :name (registry/all-tools))))
-    (should (:builtin? (registry/lookup "prompt__list")))
-    (should (:builtin? (registry/lookup "prompt__load"))))
+    (doseq [name ["prompt__list" "prompt__load"]]
+      (should-not (:builtin? (registry/lookup name)))
+      (should (contains? (:context (registry/lookup name)) :session-key))))
 
-  (it "marks hail send as a built-in"
+  (it "does not grant the missing-hail fallback host context"
     (sut/register-all! #{:hail/send})
     (should= #{"hail__send"}
              (set (map :name (registry/all-tools))))
-    (should (:builtin? (registry/lookup "hail__send"))))
+    (should-not (:builtin? (registry/lookup "hail__send")))
+    (should= {:isError true :error "hail module is not loaded"}
+             (registry/execute "hail__send" {})))
+
+  (it "preserves a hail tool already registered by the installed module"
+    (registry/register! {:name "hail__send" :builtin? true
+                         :handler (fn [args] (get args "session_key"))})
+    (sut/register-all! #{:hail/send})
+    (should= "bridge" (:result (registry/execute "hail__send" {} #{:hail/send} nil nil
+                                                  {:host-context {:session-key "bridge" :turn-cwd "/work"}}))))
 
   (it "registers turn_get only for crews that allow turn/get"
     (sut/register-all! #{:turn/get})
     (should= #{"turn__get"} (set (map :name (registry/all-tools))))
-    (should (:builtin? (registry/lookup "turn__get"))))
+    (should-not (:builtin? (registry/lookup "turn__get"))))
+
+  (it "authorizes file reads using the trusted turn cwd and caller crew"
+    (let [fs*     (fs/mem-fs)
+          ss      (store/create nil :memory)
+          allowed #{:fs/read}
+          host    {:session-key "bridge" :caller-crew "worker" :turn-cwd "/work/slip"
+                   :state-dir "/state" :session-store ss :fs fs*}
+          read!   (fn [args] (registry/execute "fs__read" args allowed nil nil {:host-context host}))]
+      (store/open-session! ss "bridge" {:crew "main" :cwd "/old"})
+      (fs/mkdirs fs* "/work/slip")
+      (fs/spit fs* "/work/slip/chart.txt" "the chart")
+      (sut/register-all! allowed)
+      (with-redefs [loader/snapshot (constantly {:crew {"worker" {:tools {:directories {:allow [:cwd]}}}}})]
+        (should= "1: the chart" (:result (read! {"file_path" "chart.txt" "caller_crew" "model"})))
+        (should (:isError (read! {"file_path" "/old/chart.txt" "turn_cwd" "/old"})))
+        (should (:isError (registry/execute "fs__read" {"file_path" "chart.txt"} #{} nil nil
+                                            {:host-context host}))))))
 
   (it "registers the advertised permissions.feature built-ins"
     (sut/register-all!)

@@ -79,9 +79,9 @@
         (bridge-cancel/cancel! session-key)
         (with-redefs [session-steps/crew-tool-allow (fn [_ _] nil)]
           (sut/blocking-tool-registered "test__anchor"))
-        (should (:builtin? (registry/lookup "test__anchor")))
         (should= {:error :cancelled}
-                 ((:handler (registry/lookup "test__anchor")) {"session_key" session-key}))))
+                 (registry/execute "test__anchor" {} #{"test__anchor"} nil nil
+                                   {:host-context {:session-key session-key}}))))
 
     (it "keeps built-in tools registered when a mock tool is added"
       (with-redefs [session-steps/crew-tool-allow (fn [_ _] nil)]

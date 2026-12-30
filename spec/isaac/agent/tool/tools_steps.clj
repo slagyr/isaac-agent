@@ -421,7 +421,7 @@
 
 ;; region ----- Tool Execution -----
 
-(defn- execute-tool* [name args]
+(defn- execute-tool* [name args host-context]
   (with-tool-defaults
     (fn []
       (with-tool-config
@@ -433,7 +433,7 @@
                   (with-current-time
                     (fn []
                       (with-redefs [loader/snapshot feature-config-snapshot]
-                        (registry/execute name args)))))))))))))
+                        (registry/execute name args #{name} nil nil {:host-context host-context})))))))))))))
 
 (defn- session-store []
   (or (session-store-proto/registered-store)
@@ -459,16 +459,16 @@
        (isaac-fs/mkdirs fs* (isaac-fs/parent path))
        (isaac-fs/spit fs* path content))))
 
-(defn- base-tool-args []
+(defn- base-tool-context []
   (cond-> {}
-    (root)                  (assoc "state_dir" (root))
-    (g/get :current-session-key) (assoc "session_key" (g/get :current-session-key))))
+    (root)                  (assoc :state-dir (root))
+    (g/get :current-session-key) (assoc :session-key (g/get :current-session-key))))
 
 (defn tool-executed [name table]
   (ensure-feature-fs!)
   (builtin/register-all!)
-  (let [args   (merge (base-tool-args) (extract-tool-args table))
-        result (execute-tool* name args)]
+  (let [args   (extract-tool-args table)
+        result (execute-tool* name args (base-tool-context))]
     (g/assoc! :tool-result result)))
 
 (defn tool-called [tool-name table]
@@ -482,25 +482,25 @@
                                  [k (parse-tool-value k v)])
                                 all-rows))
         args     (if timeout (assoc args "timeout" timeout) args)
-        args     (merge (base-tool-args)
-                        (into {} (map (fn [[k v]] [k (if (and (string? v) (str/starts-with? v "#"))
-                                                     (get (g/get :tool-captures) (subs v 1) v)
-                                                     v)]) args)))
-        result   (execute-tool* tool-name args)]
+        args     (into {} (map (fn [[k v]] [k (if (and (string? v) (str/starts-with? v "#"))
+                                                (get (g/get :tool-captures) (subs v 1) v)
+                                                v)]) args))
+        result   (execute-tool* tool-name args (base-tool-context))]
     (g/assoc! :tool-result result)))
 
 (defn tool-called-no-args [tool-name]
   (ensure-feature-fs!)
   (registry/clear!)
   (builtin/register-all!)
-  (let [result (execute-tool* tool-name (base-tool-args))]
+  (let [result (execute-tool* tool-name {} (base-tool-context))]
     (g/assoc! :tool-result result)))
 
 (defn tool-executed-for-session [name session-key table]
   (ensure-feature-fs!)
   (builtin/register-all!)
-  (let [args    (merge (base-tool-args) (extract-tool-args table) {"session_key" session-key})
-        result  (execute-tool* name args)
+  (let [args    (extract-tool-args table)
+        host    (assoc (base-tool-context) :session-key session-key)
+        result  (execute-tool* name args host)
         store   (session-store)
         _       (when-not (session-store-proto/get-session store session-key)
                   (session-store-proto/open-session! store session-key {:cwd (root)}))
@@ -849,14 +849,12 @@
     (when allow
       (session-steps/crew-tool-allow "main" allow))))
 
-(defn- register-mock-tool! [tool]
-  (registry/register! (assoc tool :builtin? true)))
-
 (defn streaming-tool-registered [tool-name progress-edn result]
   (let [chunks (edn/read-string progress-edn)]
-    (register-mock-tool!
+    (registry/register!
       {:name        tool-name
        :description (str "streaming mock " tool-name)
+       :context     #{:progress!}
        :parameters  {:type "object" :properties {}}
        :handler     (fn [args]
                       (let [progress! (or (:progress! args) (get args "progress!"))]
@@ -868,7 +866,7 @@
     nil))
 
 (defn failing-tool-registered [tool-name waits-for error]
-  (register-mock-tool!
+  (registry/register!
     {:name        tool-name
      :description (str "failing mock " tool-name)
      :parameters  {:type "object" :properties {}}
@@ -884,7 +882,7 @@
   (let [release   (promise)
         in-flight (atom 0)
         target    (long (if (number? n) n (parse-long n)))]
-    (register-mock-tool!
+    (registry/register!
       {:name        tool-name
        :description (str "rendezvous mock " tool-name)
        :parameters  {:type "object" :properties {}}
@@ -901,7 +899,7 @@
 
 (defn gated-tool-registered [tool-name result other-tool]
   (let [gate (completion-signal other-tool)]
-    (register-mock-tool!
+    (registry/register!
       {:name        tool-name
        :description (str "gated mock " tool-name)
        :parameters  {:type "object" :properties {}}
@@ -913,9 +911,10 @@
     nil))
 
 (defn blocking-tool-registered [tool-name]
-  (register-mock-tool!
+  (registry/register!
     {:name        tool-name
      :description (str "blocking mock " tool-name)
+     :context     #{:session-key}
      :parameters  {:type "object" :properties {}}
      :handler     (fn [args]
                     (let [session-key (or (get args "session_key") (:session_key args))

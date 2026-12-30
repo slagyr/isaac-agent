@@ -218,7 +218,7 @@
 
 (defn comm-send-tool-factory [_]
   (let [cfg (snapshot-config)]
-    {:builtin?    true
+    {:context     #{:session-key :state-dir :session-store :turn-cwd :caller-crew :fs}
      :description "Send a message over a configured comm channel (queue-first)."
      :parameters  (build-parameters {:module-index (:module-index cfg)
                                      :comms        (:comms cfg)})

@@ -113,11 +113,61 @@
         (should= "got: hello" (:result result))
         (should-be-nil (:isError result))))
 
-    (it "does not pass runtime crew context to external tool handlers"
-      (let [received (atom nil)]
-        (sut/register! {:name "external__echo" :handler #(do (reset! received %) {:result "ok"})})
-        (sut/execute "external__echo" {"message" "ahoy" "session_key" "session-1" "state_dir" "/state" "crew" "worker" "turn_cwd" "/work/slip-a"})
-        (should= {"message" "ahoy"} @received)))
+    (it "delivers only the requested trusted host values and preserves model parameters"
+      (sut/register! {:name "external__echo" :context #{:session-key :request-id}
+                      :handler (fn [args] {:result args :already-capped? true})})
+      (should= {"message" "ahoy" "crew" "scout" "session_key" "bridge" "request_id" "turn-1"}
+               (:result (sut/execute "external__echo"
+                          {"message" "ahoy" "crew" "scout" "session_key" "model" :session_key "other"
+                           :request-id "model" "caller_crew" "model" "progress!" "model"}
+                          #{:external/echo} nil nil
+                          {:host-context {:session-key "bridge" :request-id "turn-1" :caller-crew "worker"
+                                          :progress! identity :state-dir "/state" :turn-cwd "/work"}}))))
+
+    (it "strips model claims to host values even on direct calls for a tool that asks for them"
+      (sut/register! {:name "external__echo" :context #{:session-key :turn-cwd :fs}
+                      :handler (fn [args] {:result args :already-capped? true})})
+      (should= {"message" "ahoy"}
+               (:result (sut/execute "external__echo"
+                          {"message" "ahoy" "session_key" "model" :session-key "model"
+                           "turn-cwd" "/model" :model/turn_cwd "/model" :fs "model"}))))
+
+    (it "does not send any host values to tools with no declaration"
+      (sut/register! {:name "external__echo" :handler (fn [args] {:result args :already-capped? true})})
+      (should= {"message" "ahoy"}
+               (:result (sut/execute "external__echo" {"message" "ahoy" :session_store "model" "request_id" "model"}
+                          #{:external/echo} nil nil
+                          {:host-context {:session-key "bridge" :caller-crew "worker" :turn-cwd "/work"
+                                          :request-id "turn-1" :progress! identity :state-dir "/state"
+                                          :session-store :store :fs :filesystem}}))))
+
+    (it "rejects an unregistered host value rather than calling a tool with it"
+      (let [called? (atom false)]
+        (sut/register! {:name "external__echo" :builtin? true
+                        :handler (fn [_] (reset! called? true) "ok")})
+        (let [result (sut/execute "external__echo" {} #{:external/echo} nil nil
+                                  {:host-context {:imaginary-context "host"}})]
+          (should (:isError result))
+          (should-contain ":imaginary-context" (:error result))
+          (should-not @called?))))
+
+    (it "lets legacy module tools see trusted host context and warns once per tool name"
+      (log/capture-logs
+        (let [host {:session-key "bridge" :caller-crew "worker" :request-id "one"
+                    :progress! identity :state-dir "/state" :session-store :store :turn-cwd "/work"}
+              registry-execute (fn [name]
+                                 (sut/execute name {"session_key" "model" :caller_crew "model" "turn_cwd" "/model"}
+                                              #{:legacy/*} nil nil {:host-context host}))]
+          (doseq [name ["legacy__bibelot" "legacy__doodad"]]
+            (sut/register! {:name name :builtin? true :handler (fn [args] {:result args :already-capped? true})})
+            (dotimes [_ 2]
+              (should= {"session_key" "bridge" "caller_crew" "worker" "request_id" "one"
+                        :progress! identity "state_dir" "/state" "session_store" :store "turn_cwd" "/work"}
+                       (:result (registry-execute name)))))
+          (should= ["legacy__bibelot" "legacy__doodad"]
+                   (->> @log/captured-logs
+                        (filter #(and (= :warn (:level %)) (= :tool/builtin-context-deprecated (:event %))))
+                        (mapv :tool))))))
 
     (it "returns an error map for an unknown tool"
       (let [result (sut/execute "delete_all" {:path "/"})]
@@ -255,8 +305,8 @@
           (store/open-session! ss "remote-tool" {:crew "scrapper"})
           (store/record-turn-marker! ss "remote-tool" {:source :subagent})
           (sut/register! {:name "blocker" :handler (fn [_] (deref (promise)))})
-          (let [result (future (sut/execute "blocker" {"session_key" "remote-tool"} #{"blocker"} nil
-                                            {:timeout-ms 500}))]
+          (let [result (future (sut/execute "blocker" {} #{"blocker"} nil {:timeout-ms 500}
+                                        {:host-context {:session-key "remote-tool"}}))]
             (store/request-cancel! ss "remote-tool")
             (should= {:error :cancelled} (deref result 1000 :spec-timed-out))))))
 
@@ -264,7 +314,8 @@
       (bridge/clear!)
       (bridge/begin-turn! "sess-timeout-cancel")
       (sut/register! {:name "blocker" :handler (fn [_] (deref (promise)))})
-      (let [fut (future (sut/execute "blocker" {"session_key" "sess-timeout-cancel"} #{"blocker"} nil {:timeout-ms 5000}))]
+      (let [fut (future (sut/execute "blocker" {} #{"blocker"} nil {:timeout-ms 5000}
+                                     {:host-context {:session-key "sess-timeout-cancel"}}))]
         (bridge/cancel! "sess-timeout-cancel")
         (let [result (deref fut 2000 :spec-timed-out)]
           (should= {:error :cancelled} result)
@@ -376,10 +427,11 @@
     (it "returns empty list when no tools registered"
       (should= [] (sut/tool-definitions)))
 
-    (it "excludes the handler from tool definitions"
-      (sut/register! {:name "read" :description "Read" :parameters {} :handler identity})
+    (it "excludes the handler and host context declaration from tool definitions"
+      (sut/register! {:name "read" :description "Read" :parameters {} :context #{:session-key} :handler identity})
       (let [d (first (sut/tool-definitions))]
-        (should-be-nil (:handler d))))
+        (should-be-nil (:handler d))
+        (should-not (contains? d :context))))
 
     (it "filters tool definitions by the allowed tool names"
       (sut/register! {:name "read" :description "Read" :parameters {} :handler identity})
@@ -585,7 +637,7 @@
               _         (store-helper/create-session! root "s1" {:cwd "/tmp"})]
           (nexus/-with-nested-nexus {:root root}
             (sut/register! {:name "echo" :handler (fn [_] "ok")})
-            (sut/execute "echo" {"session_key" "s1"})
+            (sut/execute "echo" {} #{"echo"} nil nil {:host-context {:session-key "s1"}})
             (let [start (first (filter #(= :tool/start (:event %)) @log/captured-logs))]
               (should= "/tmp" (:cwd start))))))
 
@@ -594,7 +646,7 @@
               _         (store-helper/create-session! root "s1" {:cwd "/tmp"})]
           (nexus/-with-nested-nexus {:root root}
             (sut/register! {:name "echo" :handler (fn [_] "ok")})
-            (sut/execute "echo" {"session_key" "s1"})
+            (sut/execute "echo" {} #{"echo"} nil nil {:host-context {:session-key "s1"}})
             (let [result (first (filter #(= :tool/result (:event %)) @log/captured-logs))]
               (should= "/tmp" (:cwd result))))))
 
@@ -603,9 +655,20 @@
               _         (store-helper/create-session! root "s1" {:cwd "/tmp"})]
           (nexus/-with-nested-nexus {:root root}
             (sut/register! {:name "boom" :handler (fn [_] (throw (Exception. "oops")))})
-            (sut/execute "boom" {"session_key" "s1"})
+            (sut/execute "boom" {} #{"boom"} nil nil {:host-context {:session-key "s1"}})
             (let [err (first (filter #(= :tool/execute-failed (:event %)) @log/captured-logs))]
               (should= "/tmp" (:cwd err))))))
+
+      (it "logs the trusted turn metadata even when the tool receives no host context"
+        (sut/register! {:name "echo" :handler (fn [_] "ok")})
+        (sut/execute "echo" {"message" "ahoy" "caller_crew" "model" :request_id "model"}
+                     #{"echo"} nil nil
+                     {:host-context {:caller-crew "worker" :request-id "turn-1" :turn-cwd "/work"
+                                     :session-key "bridge" :state-dir "/state" :progress! identity}})
+        (let [entry (first (filter #(= :tool/start (:event %)) @log/captured-logs))]
+          (should= {:message "ahoy" :caller_crew "worker" :request_id "turn-1" :state_dir "/state"}
+                   (:arguments entry))
+          (should= "/work" (:cwd entry))))
 
       (it "logs :cwd nil when no session_key"
         (sut/register! {:name "echo" :handler (fn [_] "ok")})

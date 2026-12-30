@@ -563,31 +563,31 @@
         (should= ["memory__get" "memory__search" "memory__write"]
                  (sort (map #(or (:name %) (get-in % [:function :name])) (:tools @captured))))))
 
-    (it "passes explicit runtime args to compaction tools"
-      (let [key-str       "isaac:main:cli:chat:tool-runtime"
-            explicit-dir  "/tmp/explicit-isaac"
+    (it "passes explicit runtime context to compaction tools only when requested"
+      (let [key-str        "isaac:main:cli:chat:tool-runtime"
+            explicit-dir   "/tmp/explicit-isaac"
             explicit-store (store/create nil :memory)
-            _session      (store/open-session! explicit-store key-str {:crew "main" :cwd test-root})
-            _msg          (store/append-message! explicit-store key-str {:role "user" :content "hello"})
-            tool-called   (atom nil)
-            mock-chat     (fn [_request tool-fn]
-                            (reset! tool-called (tool-fn "memory__write" {"content" "note"}))
-                            {:content "Summary"})]
-        (with-redefs [tool-registry/execute (fn [name args allowed-tools]
-                                              (should= "memory__write" name)
-                                              (should= explicit-dir (get args "state_dir"))
-                                              (should= explicit-store (get args "session_store"))
-                                              (should= key-str (get args "session_key"))
-                                              (should= #{"memory__get" "memory__search" "memory__write"} allowed-tools)
-                                              {:result "ok"})]
+            seen           (atom {})
+            mock-chat      (fn [_request tool-fn]
+                             (doseq [name ["memory__write" "memory__search"]]
+                               (tool-fn name {"content" "note" "session_key" "model"
+                                              :session_store "model" "caller_crew" "model"
+                                              "turn_cwd" "/model" "state_dir" "/model"}))
+                             {:content "Summary"})]
+        (store/open-session! explicit-store key-str {:crew "main" :cwd test-root})
+        (store/append-message! explicit-store key-str {:role "user" :content "hello"})
+        (nexus/-with-nested-nexus {:tool-registry (atom {})}
+          (doseq [[name context] [["memory__write" #{:session-key :state-dir :session-store}]
+                                   ["memory__search" #{}]]]
+            (tool-registry/register! {:name name :context context :parameters {:type "object"}
+                                      :handler (fn [args] (swap! seen assoc name args) "ok")}))
           (sut/compact! key-str
-                        {:model          "test-model"
-                         :soul           "You are helpful."
-                         :context-window 10000
-                         :root      explicit-dir
-                         :session-store  explicit-store
-                         :chat-fn        mock-chat})
-          (should= "ok" @tool-called))))
+                        {:model "test-model" :soul "You are helpful." :context-window 10000
+                         :root explicit-dir :session-store explicit-store :chat-fn mock-chat})
+          (should= {"memory__write" {"content" "note" "state_dir" explicit-dir
+                                    "session_store" explicit-store "session_key" key-str}
+                    "memory__search" {"content" "note"}}
+                   @seen))))
 
     (it "formats compaction tools for codex responses requests"
       (let [key-str   "isaac:main:cli:chat:codex-tools"

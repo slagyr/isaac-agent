@@ -587,37 +587,41 @@
 
   (describe "record-tool-call!"
 
-    (it "records successful tool calls and emits call/result events"
-      (let [events         (atom [])
-            tool-count     (atom 0)
-            registered     (atom nil)
-            args-seen      (atom nil)]
-        (with-redefs [bridge/on-cancel!           (fn [session-key cancel!]
-                                                    (reset! registered [session-key cancel!])
-                                                    nil)
-                      tool-registry/execute       (fn [name args allowed-tools _module-index _caps]
-                                                    (should= #{"search"} allowed-tools)
-                                                    (reset! args-seen [name args])
-                                                    {:result "ok"})
-                      tool-registry/present-result (fn [raw-result]
-                                                     (should= {:result "ok"} raw-result)
-                                                     "ok")]
-          (let [result (#'sut/record-tool-call! {:comm           (memory-comm/channel events)
-                                                 :session-key    "tool-success"
-                                                 :crew           "worker"
-                                                 :allowed-tools  #{"search"}
-                                                 :tool-count     tool-count}
+    (it "passes declared turn context to a handler and records its result"
+      (nexus/-with-nexus {:tool-registry (atom {})}
+        (let [events     (atom [])
+              tool-count (atom 0)
+              args-seen  (atom nil)]
+          (tool-registry/register! {:name "search" :context #{:session-key :request-id}
+                                    :handler (fn [args] (reset! args-seen args) "ok")})
+          (let [result (#'sut/record-tool-call! {:comm          (memory-comm/channel events)
+                                                :session-key   "tool-success"
+                                                :crew          "worker"
+                                                :cwd           "/work"
+                                                :turn-id       "turn-1"
+                                                :allowed-tools #{"search"}
+                                                :tool-count    tool-count}
                                                "search"
-                                               {"query" "logs"})]
+                                               {"query" "logs" "request_id" "model" :session_key "model"})]
             (should= "ok" result)
-            (should= "search" (first @args-seen))
-            (should= "logs" (get (second @args-seen) "query"))
-            (should= "tool-success" (get (second @args-seen) "session_key"))
-            (should= "worker" (get (second @args-seen) "caller_crew"))
-            (should (fn? (:progress! (second @args-seen))))
-            (should= "tool-success" (first @registered))
+            (should= {"query" "logs" "session_key" "tool-success" "request_id" "turn-1"} @args-seen)
             (should= 1 @tool-count)
             (should= ["tool-call" "tool-result"] (mapv :event @events)))))
+
+    (it "passes no host context to a strict module tool, even if the model sends reserved keys"
+      (nexus/-with-nexus {:tool-registry (atom {})}
+        (let [args-seen (atom nil)]
+          (tool-registry/register! {:name "search" :handler (fn [args] (reset! args-seen args) "ok")})
+          (#'sut/record-tool-call! {:comm          (memory-comm/channel (atom []))
+                                   :session-key   "strict-tool"
+                                   :cwd           "/work"
+                                   :turn-id       "turn-2"
+                                   :crew          "worker"
+                                   :allowed-tools #{"search"}
+                                   :tool-count    (atom 0)}
+                                  "search"
+                                  {"query" "logs" "state_dir" "/model" :session_store "model"})
+          (should= {"query" "logs"} @args-seen))))
 
     (it "tells comms when an exec result is an error independently of its text"
       (doseq [[raw expected] [[{:isError true :error "exit 3"} true]
@@ -637,6 +641,7 @@
         (tool-registry/clear!)
         (tool-registry/register! {:name        "test__sounding"
                                   :description "streaming mock"
+                                  :context     #{:progress!}
                                   :parameters  {:type "object" :properties {}}
                                   :handler     (fn [args]
                                                  (let [progress! (:progress! args)]
@@ -661,7 +666,7 @@
             tool-count    (atom 0)
             callback-seen (atom nil)]
         (with-redefs [bridge/on-cancel!           (fn [_ _] nil)
-                      tool-registry/execute       (fn [_ _ _ _ _]
+                      tool-registry/execute       (fn [_ _ _ _ _ _]
                                                     {:result "done"
                                                      :after-result! #(reset! callback-seen {:events     (mapv :event @events)
                                                                                             :tool-count @tool-count})})
@@ -683,7 +688,7 @@
         (with-redefs [bridge/on-cancel!     (fn [session-key cancel!]
                                               (reset! registered [session-key cancel!])
                                               nil)
-                      tool-registry/execute (fn [_ _ allowed-tools module-index _caps]
+                      tool-registry/execute (fn [_ _ allowed-tools module-index _caps _opts]
                                               (should= #{"search"} allowed-tools)
                                               (should= {:modules true} module-index)
                                               {:error :cancelled})]
@@ -728,7 +733,7 @@
             seen-mid       (atom nil)
             ctx            {:session-store (store/registered-store)}]
         (with-redefs [bridge/on-cancel!           (fn [_ _] nil)
-                      tool-registry/execute       (fn [_ _ _ _ _]
+                      tool-registry/execute       (fn [_ _ _ _ _ _]
                                                     (reset! seen-mid
                                                             (->> (helper/get-transcript test-dir "mid-flush-call")
                                                                  (keep #(get-in % [:message :content]))
@@ -755,7 +760,7 @@
             tool-count     (atom 0)
             ctx            {:session-store (store/registered-store)}]
         (with-redefs [bridge/on-cancel!           (fn [_ _] nil)
-                      tool-registry/execute       (fn [_ _ _ _ _] {:result "ok"})
+                      tool-registry/execute       (fn [_ _ _ _ _ _] {:result "ok"})
                       tool-registry/present-result (fn [_] "ok")]
           (#'sut/record-tool-call! {:comm           (memory-comm/channel events)
                                     :session-key    "mid-flush-result"
@@ -781,7 +786,7 @@
             tool-count (atom 0)
             ctx        {:session-store (store/registered-store)}]
         (with-redefs [bridge/on-cancel!           (fn [_ _] nil)
-                      tool-registry/execute       (fn [_ _ _ _ _] {:isError true :error "unknown tool: exec__run"})
+                      tool-registry/execute       (fn [_ _ _ _ _ _] {:isError true :error "unknown tool: exec__run"})
                       tool-registry/present-result (fn [_] "Error: unknown tool: exec__run")]
           (#'sut/record-tool-call! {:comm           (memory-comm/channel events)
                                     :session-key    "mid-flush-error"
@@ -821,7 +826,7 @@
             tool-count     (atom 0)
             ctx            {:session-store (store/registered-store)}]
         (with-redefs [bridge/on-cancel!     (fn [_ _] nil)
-                      tool-registry/execute (fn [_ _ _ _ _] {:error :cancelled})]
+                      tool-registry/execute (fn [_ _ _ _ _ _] {:error :cancelled})]
           (should-throw clojure.lang.ExceptionInfo
                         "cancelled"
                         (#'sut/record-tool-call! {:comm           (memory-comm/channel events)
@@ -846,7 +851,7 @@
                             :tool-count     tool-count
                             :ctx            ctx}]
         (with-redefs [bridge/on-cancel!           (fn [_ _] nil)
-                      tool-registry/execute       (fn [_ _ _ _ _] {:result "ok"})
+                      tool-registry/execute       (fn [_ _ _ _ _ _] {:result "ok"})
                       tool-registry/present-result (fn [_] "ok")]
           (#'sut/record-tool-call! rec "search" {"query" "a"})
           (#'sut/record-tool-call! rec "lookup" {"query" "b"})

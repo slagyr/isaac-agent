@@ -85,7 +85,7 @@
                    "No prompts discovered.")})))
 
 (defn load-prompt-tool-factory [_]
-  {:builtin?    true
+  {:context     #{:session-key :state-dir :session-store :turn-cwd :fs}
    :description "Load the full body of a discovered skill, command, or rule by name, or a bundled resource from a skill's directory."
    :parameters  {:type       "object"
                  :properties {"name"     {:type "string" :description "Prompt name to load"}
@@ -95,7 +95,7 @@
    :handler     #'load-prompt-tool})
 
 (defn list-prompts-tool-factory [_]
-  {:builtin?    true
+  {:context     #{:session-key :state-dir :session-store :turn-cwd :fs}
    :description "List available prompts (skills, commands, rules) by name, kind, and description."
    :parameters  {:type "object" :properties {}}
    :handler     #'list-prompts-tool})

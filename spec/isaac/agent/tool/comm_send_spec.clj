@@ -57,7 +57,7 @@
     (loader/set-snapshot!
       (assoc-in (loader/snapshot "comm_send spec") [:comms :tannoy :comm/allow-to] ["bridge"])
       "comm_send refusal spec")
-    (registry/register! {:name "comm__send" :builtin? true :handler #'sut/comm-send-tool})
+    (registry/register! (assoc (sut/comm-send-tool-factory {}) :name "comm__send"))
     (registry/execute "comm__send" {"comm" "tannoy" "content" "Lantern is lit."
                                      "telly.target" "stowaway"})
     (should-not-contain "Lantern is lit." (pr-str @log/captured-logs)))

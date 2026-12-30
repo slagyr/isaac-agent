@@ -176,18 +176,16 @@
                    (nil? result)    :nil
                    :else            :other)})
 
-(defn- log-arguments [name arguments]
-  (into {}
-        (keep (fn [[k v]]
-                (let [kw (if (string? k) (keyword k) k)]
-                  (when-not (or (contains? #{:session_key :turn_cwd} kw)
-                                (and (= "comm__send" name) (= :content kw)))
-                    [kw v]))))
-        arguments))
-
-(defn- session-key-of [arguments]
-  (or (get arguments "session_key")
-      (get arguments :session_key)))
+(defn- log-arguments [name arguments host-args]
+  ;; Keep scalar call metadata available to telemetry, independent of the
+  ;; handler's opt-ins. Never serialize live stores, filesystems or callbacks.
+  (let [arguments (merge arguments (select-keys host-args ["caller_crew" "request_id" "state_dir"]))]
+    (into {}
+          (keep (fn [[k v]]
+                  (let [kw (if (string? k) (keyword k) k)]
+                    (when-not (and (= "comm__send" name) (= :content kw))
+                      [kw v]))))
+          arguments)))
 
 (defn- tool-cwd [arguments]
   (fs-bounds/session-workdir arguments))
@@ -215,8 +213,7 @@
   60000)
 
 (defn- declared-timeout-ms
-  "A tool's own :timeout-ms — a number, or a fn (or #'var) of the raw call
-   arguments (exec__run computes its own `timeout` argument plus a safety
+  "A tool's own :timeout-ms — a number, or a fn (or #'var) of the same arguments as the handler (exec__run computes its own `timeout` argument plus a safety
    margin)."
   [tool arguments]
   (let [t (:timeout-ms tool)]
@@ -350,13 +347,44 @@
   (when cache
     (reset! cache {})))
 
-(defn- builtin-tool? [tool]
-  (:builtin? tool))
+(def ^:private host-argument-keys
+  ;; Public declaration name -> historical key in handler arguments.
+  {:session-key   "session_key"
+   :caller-crew   "caller_crew"
+   :turn-cwd      "turn_cwd"
+   :request-id    "request_id"
+   :progress!     :progress!
+   :state-dir     "state_dir"
+   :session-store "session_store"
+   :fs            "fs"})
 
-(defn- handler-arguments [tool arguments]
-  (if (builtin-tool? tool)
-    arguments
-    (dissoc arguments "crew" "session_key" "state_dir" "turn_cwd" :crew :session_key :state_dir :turn_cwd)))
+(def ^:private reserved-argument-names
+  (into #{} (map name) (concat (keys host-argument-keys) (vals host-argument-keys))))
+
+(defn- model-arguments [arguments]
+  (reduce-kv (fn [args k _]
+               (if (contains? reserved-argument-names (if (keyword? k) (name k) k))
+                 (dissoc args k)
+                 args))
+             arguments
+             arguments))
+
+(defn- host-arguments [host-context]
+  (reduce-kv (fn [args k v]
+               (if-let [argument-key (get host-argument-keys k)]
+                 (assoc args argument-key v)
+                 (throw (ex-info (str "Unknown tool host context key: " k) {:key k}))))
+             {} host-context))
+
+(defonce ^:private warned-builtin-tools* (atom #{}))
+
+(defn- handler-arguments [{:keys [name context builtin?]} arguments host-context host-args]
+  (if builtin?
+    (let [[prior _] (swap-vals! warned-builtin-tools* conj name)]
+      (when-not (contains? prior name)
+        (log/warn :tool/builtin-context-deprecated :tool name :replacement :context))
+      (merge arguments host-args))
+    (merge arguments (host-arguments (select-keys host-context context)))))
 
 (defn- run-handler-result [name caps cwd log-args value]
   ;; Post-processing shared by the synchronous and future-backed call paths:
@@ -403,16 +431,17 @@
     (log/error :tool/execute-failed (merge {:tool name :arguments log-args :cwd cwd} fields))
     {:isError true :error (throwable/error-text t)}))
 
-(defn- run-handler [name arguments caps]
+(defn- run-handler [name arguments host-context host-args caps]
   (if-let [tool (lookup name)]
-    (let [cwd         (tool-cwd arguments)
-          log-args    (log-arguments name arguments)
+    (let [cwd         (tool-cwd host-args)
+          log-args    (log-arguments name arguments host-args)
           caps*       (or caps (snapshot-caps))
-          timeout-ms  (effective-timeout-ms tool arguments caps*)
-          session-key (session-key-of arguments)]
-      (log/debug :tool/start :tool name :arguments log-args :cwd cwd :timeout-ms timeout-ms)
+          session-key (get host-args "session_key")]
       (try
-        (let [fut                     (future ((:handler tool) (handler-arguments tool arguments)))
+        (let [args                    (handler-arguments tool arguments host-context host-args)
+              timeout-ms              (effective-timeout-ms tool args caps*)
+              _                       (log/debug :tool/start :tool name :arguments log-args :cwd cwd :timeout-ms timeout-ms)
+              fut                     (future ((:handler tool) args))
               {:keys [outcome value]} (await-tool-call fut timeout-ms session-key)]
           (case outcome
             :timed-out
@@ -432,24 +461,37 @@
           (log-failure name log-args cwd e))))
     (unknown-tool-error name)))
 
+(defn- execute-call [name arguments caps {:keys [host-context cache cycle]}]
+  (let [arguments (model-arguments (or arguments {}))
+        host-args (try (host-arguments host-context)
+                       (catch Exception e (log-failure name (log-arguments name arguments nil) nil e)))]
+    (if (:isError host-args)
+      host-args
+      (let [call-args (merge arguments host-args)]
+        (invalidate-on-edit! name call-args cache)
+        (let [raw (run-handler name arguments host-context host-args caps)]
+          (maybe-cache-hit name call-args raw cache cycle))))))
+
 (defn execute
+  "Execute a tool with untrusted model arguments. Trusted callers supply host
+   values separately in opts :host-context (keyed by declaration keyword)."
   ([name arguments]
-   (run-handler name arguments nil))
+   (execute-call name arguments nil nil))
   ([name arguments allowed-tools]
-   (execute name arguments allowed-tools nil nil nil nil))
+   (execute name arguments allowed-tools nil nil nil))
   ([name arguments allowed-tools module-index]
-   (execute name arguments allowed-tools module-index nil nil nil))
+   (execute name arguments allowed-tools module-index nil nil))
   ([name arguments allowed-tools module-index caps]
-   (execute name arguments allowed-tools module-index caps nil nil))
-  ([name arguments allowed-tools module-index caps cache cycle]
+   (execute name arguments allowed-tools module-index caps nil))
+  ([name arguments allowed-tools module-index caps opts]
    (if (allowed-tool? allowed-tools name)
      (do
        (when (and module-index (not (lookup name)))
          (activate-missing-tool! module-index name))
-       (invalidate-on-edit! name arguments cache)
-       (let [raw (run-handler name arguments caps)]
-         (maybe-cache-hit name arguments raw cache cycle)))
-     (unknown-tool-error name))))
+       (execute-call name arguments caps opts))
+     (unknown-tool-error name)))
+  ([name arguments allowed-tools module-index caps cache cycle]
+   (execute name arguments allowed-tools module-index caps {:cache cache :cycle cycle})))
 
 (defn error-result?
   "Classify a raw tool execution result, before presentation can erase its error flag."
@@ -489,11 +531,11 @@
 (defn tool-definitions
   "Returns tool definitions suitable for inclusion in an LLM prompt (no handler fn)."
   ([]
-   (mapv #(dissoc % :handler) (all-tools)))
+   (mapv #(dissoc % :handler :context :builtin?) (all-tools)))
   ([allowed-tools]
-   (mapv #(dissoc % :handler) (all-tools allowed-tools)))
+   (mapv #(dissoc % :handler :context :builtin?) (all-tools allowed-tools)))
   ([allowed-tools module-index]
    (ensure-policy-tools! module-index allowed-tools)
-   (mapv #(dissoc % :handler) (all-tools allowed-tools))))
+   (mapv #(dissoc % :handler :context :builtin?) (all-tools allowed-tools))))
 
 ;; endregion ^^^^^ Prompt Definitions ^^^^^
