@@ -616,7 +616,14 @@ exists only in the prompt, never in the saved transcript text.
 An observer can be attached per turn (`--observer lookout`, or
 `name:params`) to narrate lifecycle events (turn started/ended, with
 outcome) as they happen; an unknown observer name is refused before the
-turn even dispatches.
+turn even dispatches. Recovery keeps the submitted observers and their
+original request id, even when the queue assigns a new record id for the
+attempt. `isaac turns drop` takes and displays the queue record id, but notifies
+observers under the original request id.
+
+Shutdown and provider weather can report a `:suspended` outcome to observers.
+It is nonterminal: observers should keep waiting for completion, failure, or
+an explicit drop instead of treating the suspension as a final verdict.
 
 ### Troubleshooting
 

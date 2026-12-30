@@ -30,7 +30,6 @@ Feature: A recovered turn reports one final outcome under the original request i
       | started-at     | 2026-12-29T17:59:01Z |
       | interrupted-at | 2026-12-29T17:59:30Z |
 
-  @wip
   Scenario: both original observers receive one success after the worker resumes
     Given the following model responses are queued:
       | type | content     | model |
@@ -46,7 +45,6 @@ Feature: A recovered turn reports one final outcome under the original request i
       | turn-id    | outcome |
       | t-original | ok      |
 
-  @wip
   Scenario: a resumed worker that fails reports its error to the original observers
     Given the following model responses are queued:
       | type       | status | message       | model |
@@ -62,7 +60,6 @@ Feature: A recovered turn reports one final outcome under the original request i
       | turn-id    | outcome | reason       |
       | t-original | error   | Wick is damp |
 
-  @wip
   Scenario: dropping a queued recovery reports the original request once
     When interrupted turns are resumed at "2026-12-29T18:00:00Z"
     And isaac is run with "turns show t-original"

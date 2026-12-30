@@ -72,6 +72,30 @@
         (should= [[:died "harbor" "berth-1" "dropped"]] @events)
         (finally (observer/unregister! :witness)))))
 
+  (it "reports a dropped recovery once to each observer under the original request id"
+    (let [events  (atom [])
+          witness (fn [[name]]
+                    (reify observer/TurnObserver
+                      (on-turn-started [_ _])
+                      (on-turn-ended [_ _ _])
+                      (on-turn-died [_ ctx reason]
+                        (swap! events conj [name (:request-id ctx) reason]))))
+          drop!   #(sut/run-fn {:_raw-args ["drop" "t-recovery"] :root "/test/isaac"})]
+      (observer/register! :witness witness)
+      (try
+        (queue/enqueue! {:id "t-original" :session "harbor" :state :finished
+                         :outcome :interrupted :resumed-by "t-recovery"})
+        (queue/enqueue! {:id "t-recovery" :session "harbor" :state :queued
+                         :resumes "t-original" :observer-turn-id "t-original"
+                         :observers [[:witness "lookout"] [:witness "logbook"]]})
+        (let [output (with-out-str (should= 0 (drop!)))]
+          (should (str/includes? output "dropped t-recovery")))
+        (with-out-str (should= 1 (drop!)))
+        (should= [["lookout" "t-original" "dropped"] ["logbook" "t-original" "dropped"]] @events)
+        (should= :interrupted (:outcome (queue/read-held "t-original")))
+        (should= :dropped (:outcome (queue/read-held "t-recovery")))
+        (finally (observer/unregister! :witness)))))
+
   (it "notifies a dropped child exactly once"
     (queue/enqueue! {:id "child" :session "scout" :state :held
                      :origin {:kind :subagent :parent "bridge"}

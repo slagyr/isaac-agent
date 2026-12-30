@@ -105,9 +105,10 @@
         (if-let [record (queue/transition-turn! id #{:queued :held :waiting-session}
                                                  {:state :finished :outcome :dropped})]
           (do
-            (let [resolved (observer/resolve-submitted (:observers record))]
+            (let [resolved   (observer/resolve-submitted (:observers record))
+                  request-id (or (:observer-turn-id record) id)]
               (observer/notify! (observer/for-turn (:observers resolved))
-                                :on-turn-died {:session-key (:session record) :request-id id} "dropped"))
+                                :on-turn-died {:session-key (:session record) :request-id request-id} "dropped"))
             (println (str "dropped " id))
             0)
           (do
