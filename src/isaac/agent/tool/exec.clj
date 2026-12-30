@@ -276,6 +276,14 @@
          (catch Exception e
            (log/ex :exec/monitor-interrupt-failed e :handle handle)))))
 
+(defn- filled-in-list?
+  "Some models send every optional parameter. Next to a command, a list that names
+   no handle is such a default, so the command is what was meant."
+  [args]
+  (and (= "list" (get args "monitor_action"))
+       (not (str/blank? (get args "command")))
+       (str/blank? (get args "handle"))))
+
 (defn- control! [args session]
   (let [key [(loader/root) session]
         action (get args "monitor_action")
@@ -284,8 +292,8 @@
       (or (str/blank? session) (not (first key)))
       {:isError true :error "monitor control requires a session and root"}
 
-      (or (contains? args "command") (get args "background") (get args "monitor"))
-      {:isError true :error "monitor_action cannot run a command"}
+      (or (not (str/blank? (get args "command"))) (get args "background") (get args "monitor"))
+      {:isError true :error "monitor_action cannot run a command. To run the command, omit monitor_action."}
 
       (= "list" action)
       {:result (json/generate-string {:handles (sort (keep :id (vals (get @running* key))))})}
@@ -331,7 +339,8 @@
         session-key (get args "session_key")
         timeout-ms  (or (bounds/arg-int args "timeout" nil) default-timeout)
         args        (resolve-exec-args args)]
-    (or (when (contains? args "monitor_action") (control! args session-key))
+    (or (when (and (contains? args "monitor_action") (not (filled-in-list? args)))
+          (control! args session-key))
         (when-not (string? (get args "command"))
           {:isError true :error "command is required"})
         (when (and (contains? args "monitor") (not (boolean? (get args "monitor"))))
