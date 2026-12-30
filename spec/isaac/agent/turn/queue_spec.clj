@@ -35,6 +35,22 @@
              (select-keys (sut/read-held "berth-1")
                           [:id :session :resource-pools :input :state])))
 
+  (it "lets everything waiting on a session join its running turn, and says so once"
+    (let [heard (atom 0)
+          stop! (sut/on-waiting! "harbor" #(swap! heard inc))
+          wait! (fn [id session state]
+                  (sut/enqueue! {:id id :session session :input id :state state :mid-turn-input :queue}))
+          mode  #(:mid-turn-input (sut/read-held %))]
+      (wait! "tide-1" "harbor" :waiting-session)
+      (wait! "tide-2" "harbor" :waiting-session)
+      (wait! "tide-3" "harbor" :running)
+      (wait! "tide-4" "lagoon" :waiting-session)
+      (should= 2 (sut/join-waiting! "harbor"))
+      (should= [:join :join :queue :queue] (mapv mode ["tide-1" "tide-2" "tide-3" "tide-4"]))
+      (should= 1 @heard)
+      (should= 0 (sut/join-waiting! "reef"))
+      (stop!)))
+
   (it "announces a waiting request to that session's listener until it stops listening"
     (let [heard (atom 0)
           stop! (sut/on-waiting! "harbor" #(swap! heard inc))]

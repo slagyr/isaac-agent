@@ -3539,4 +3539,14 @@
                  (->> (store/get-transcript ss "harbor") (keep #(get-in % [:message :role]))))))
 
     (it "offers nothing from a person in queue mode"
-      (should= [] ((:waiting (:hooks (setup {:mid-turn-input :queue}))))))))
+      (should= [] ((:waiting (:hooks (setup {:mid-turn-input :queue}))))))
+
+    (it "goes by the message's own choice before the crew's"
+      (let [choose!  (fn [mode] (binding [turn-queue/*root* "/test"]
+                                  (turn-queue/update-turn! "tide-9" {:mid-turn-input mode})))
+            offered  (fn [crew-mode mode]
+                       (let [{:keys [hooks]} (setup {:mid-turn-input crew-mode})]
+                         (choose! mode)
+                         (mapv :id ((:waiting hooks)))))]
+        (should= [] (offered :join :queue))
+        (should= ["tide-9"] (offered :queue :join))))))

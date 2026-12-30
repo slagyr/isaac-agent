@@ -993,14 +993,15 @@
   (or (:root charge) (nexus/get :root) (loader/root)))
 
 (defn- waiting-input
-  "The requests waiting on this session that the running turn may take in."
+  "The requests waiting on this session that the running turn may take in. A
+   request's own :mid-turn-input comes before the crew's."
   [ctx session-key]
   (let [{:keys [charge]} ctx
         mode (or (get-in charge [:crew-cfg :mid-turn-input]) :join)]
     (binding [turn-queue/*root* (mid-turn-root charge)]
       (->> (turn-queue/waiting-groups session-key)
            (mapcat identity)
-           (filterv #(or (and (= :join mode) (not (resuming-turn? ctx session-key)))
+           (filterv #(or (and (= :join (:mid-turn-input % mode)) (not (resuming-turn? ctx session-key)))
                          (= :subagent (get-in % [:origin :kind]))))))))
 
 (defn- mark-absorbed!

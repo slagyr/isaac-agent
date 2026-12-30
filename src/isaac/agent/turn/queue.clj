@@ -161,6 +161,22 @@
 (defn all-turns []
   (store/list-turns (store/file-store (filesystem) (runtime-root))))
 
+(declare transition-turn!)
+
+(defn join-waiting!
+  "Lets everything now waiting on session join its running turn, whatever each
+   request or the crew chose. A request that started meanwhile is left alone.
+   Returns how many will join."
+  [session]
+  (let [joined (->> (waiting-groups session)
+                    (mapcat identity)
+                    (keep #(transition-turn! (:id %) #{:waiting-session} {:mid-turn-input :join}))
+                    count)]
+    (when (pos? joined)
+      (log/info :turn/joining :session session :count joined)
+      (announce-waiting! session))
+    joined))
+
 (defn with-turn-lock [f]
   (store/with-turn-lock (runtime-root) f))
 

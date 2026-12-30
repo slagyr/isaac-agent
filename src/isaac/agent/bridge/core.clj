@@ -62,23 +62,25 @@
 
 (defn- wait-for-session! [charge]
   (let [record (binding [turn-queue/*root* (charge-root charge)]
-                 (turn-queue/enqueue! {:session      (:session-key charge)
-                                       :input        (:input charge)
-                                       :attachments  (:attachments charge)
-                                       :resource-pools   (:resource-pools charge)
-                                       :crew         (:crew charge)
-                                       :origin       (:origin charge)
-                                       :from         (:from charge)
-                                       :names-speakers (:names-speakers charge)
-                                       :for          (:for charge)
-                                       :cwd          (:cwd charge)
-                                       :observers    (or (:observer-refs charge) (:observers charge))
-                                       :key          (:key charge)
-                                       :comm         (:comm charge)
-                                       :coalesce-key (:coalesce-key charge)
-                                       :reason       :waiting-session
-                                       :state        :waiting-session
-                                       :id           (:turn-id charge)}))]
+                 (turn-queue/enqueue!
+                   (cond-> {:session      (:session-key charge)
+                            :input        (:input charge)
+                            :attachments  (:attachments charge)
+                            :resource-pools   (:resource-pools charge)
+                            :crew         (:crew charge)
+                            :origin       (:origin charge)
+                            :from         (:from charge)
+                            :names-speakers (:names-speakers charge)
+                            :for          (:for charge)
+                            :cwd          (:cwd charge)
+                            :observers    (or (:observer-refs charge) (:observers charge))
+                            :key          (:key charge)
+                            :comm         (:comm charge)
+                            :coalesce-key (:coalesce-key charge)
+                            :reason       :waiting-session
+                            :state        :waiting-session
+                            :id           (:turn-id charge)}
+                     (:mid-turn-input charge) (assoc :mid-turn-input (:mid-turn-input charge)))))]
     (log/info :turn/waiting :session (:session-key charge) :held-id (:id record) :key (:coalesce-key charge))
     (turn-queue/announce-waiting! (:session-key charge))
     {:dispatched? false :reason :waiting-session :held-id (:id record)}))

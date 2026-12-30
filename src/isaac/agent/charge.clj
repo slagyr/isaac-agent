@@ -46,6 +46,7 @@
             :turn-id           {:type :string :description "Durable turn request id"}
             :key               {:type :string :description "Idempotent submission identity"}
             :coalesce-key      {:type :string :description "Waiting-room grouping key"}
+            :mid-turn-input    {:type :keyword :description "On a busy session: :join the running turn or :queue behind it. Default: the crew's setting"}
             :observers         {:type :ignore :description "Submitted per-turn observer refs (name or [name params])"}
             :resource-pools        {:type :ignore :description "Submitted per-turn resource-pool refs (name or [name params])"}
             :cycle             {:type :ignore :description "Optional per-charge :cycle map overlay (limit, checkpoint-every, prompts)"}
@@ -186,6 +187,7 @@
                                 turn-id (assoc :turn-id turn-id)
                                 key (assoc :key key)
                                 coalesce-key (assoc :coalesce-key coalesce-key)
+                                (:mid-turn-input request) (assoc :mid-turn-input (:mid-turn-input request))
                                 (seq observers) (assoc :observers observers)
                                 session-store (assoc :session-store session-store)
                                 (some? session-observers) (assoc :session-observers session-observers)
