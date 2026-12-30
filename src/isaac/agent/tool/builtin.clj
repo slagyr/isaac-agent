@@ -139,7 +139,7 @@
                       :context     (conj session-context :fs)
                       :handler     #'memory/memory-search-tool}
    "exec__run"       {:name        "exec__run"
-                      :description "Execute a shell command. Use background=true for one completion report or monitor=true with timeout for progress. Return to the user without polling."
+                      :description "Execute a shell command. Use background=true for one completion report or monitor=true with timeout for progress. Return to the user without polling. Respect exact command limits. Never add probes, arguments, or shell syntax to a restricted command. If a launch may have taken effect, check its outcome or ask before retrying."
                       :parameters  {:type       "object"
                                     :properties {"command" {:type "string" :description "Command to run, required unless using monitor_action"}
                                                  "workdir" {:type "string" :description "Working directory"}
@@ -149,7 +149,7 @@
                                                  "handle" {:type "string" :description "Monitor handle to stop"}
                                                  "timeout" {:type "integer" :description "Timeout in ms. Default 30000. Background and monitor maximum 1800000."}}}
                       :timeout-ms  #'exec/registry-timeout-ms
-                      :context     (conj session-context :turn-cwd)
+                      :context     (conj session-context :turn-cwd :exec-limit)
                       :handler     #'exec/exec-tool}
    "timer__set" {:name "timer__set"
                   :description "Schedule a delayed check-in on this session (60..3600 seconds)"

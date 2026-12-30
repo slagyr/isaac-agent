@@ -352,6 +352,7 @@
   {:session-key   "session_key"
    :caller-crew   "caller_crew"
    :turn-cwd      "turn_cwd"
+   :exec-limit    "exec_limit"
    :request-id    "request_id"
    :progress!     :progress!
    :state-dir     "state_dir"

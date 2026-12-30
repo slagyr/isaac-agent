@@ -7,7 +7,6 @@ Feature: Honor an exact shell command in the current request
     And the built-in tools are registered
     And the crew "main" allows tools: "exec/run"
 
-  @wip
   Scenario: reject a help probe and an unrelated background launch
     Given the following model responses are queued:
       | type      | content | model | tool_call | arguments                                    |
@@ -21,7 +20,6 @@ Feature: Honor an exact shell command in the current request
       | -2     | message | toolResult   | true            | #".*exact command.*"  |
       | -1     | message | assistant    |                 | Stopped               |
 
-  @wip
   Scenario: a command with arguments can run once and the next user request is independent
     Given the following model responses are queued:
       | type      | content | model | tool_call | arguments                          |

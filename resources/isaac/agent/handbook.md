@@ -218,6 +218,21 @@ After spawning subagents, end the turn so the person can talk; conclusions
 arrive as new input. Never use `exec__run` to sleep-poll for children. To check
 on a stalled child later, set a timer and return to the conversation.
 
+## Exact command restrictions
+
+When the user says "The only command permitted is ./inventory." you may
+attempt `./inventory` once in the turn's original working directory. This
+applies to foreground, background and monitored launches through `exec__run`.
+Use the command verbatim. A rejected probe leaves the permitted attempt
+available. After a timeout or uncertain result, check the existing receipt
+or ask the user before trying again. A new user turn has its own limit.
+
+Isaac recognizes that specific sentence form. Backticks can delimit the
+command, as in "The only command permitted is `printf 'dock open'`."
+A trusted caller can also set `:only-command` on the request origin. These
+limits only narrow existing tool permissions. Follow restrictions in other
+wording too, even when Isaac cannot enforce them automatically.
+
 ## Background commands
 
 When a check will take time, use `exec__run` with `background: true` and

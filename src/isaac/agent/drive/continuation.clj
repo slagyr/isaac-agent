@@ -4,6 +4,7 @@
     [isaac.agent.attention :as attention]
     [isaac.agent.comm.protocol :as comm]
     [isaac.agent.drive.tools-config :as tools-config]
+    [isaac.agent.tool.command-limit :as command-limit]
     [isaac.agent.turn.queue :as turn-queue]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.throwable :as throwable]
@@ -117,8 +118,9 @@
     (turn-queue/enqueue! {:session session-key
                           :input   continuation-note
                           :input-persisted? true
-                          :origin  (assoc (or (:origin charge) {:kind :queue})
-                                          :continuation continuation)
+                          :origin  (command-limit/carry
+                                     (assoc (or (:origin charge) {:kind :queue}) :continuation continuation)
+                                     (:exec-limit ctx))
                           :from    (:from charge)
                           :names-speakers (:names-speakers charge)
                           :for     (:for charge)

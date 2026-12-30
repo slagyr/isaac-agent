@@ -29,6 +29,7 @@
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
     [isaac.agent.session.store.spi :as store]
+    [isaac.agent.tool.command-limit :as command-limit]
     [isaac.agent.tool.memory :as memory]
     [isaac.agent.tool.registry :as tool-registry]
     [isaac.agent.turn.queue :as turn-queue]
@@ -887,6 +888,8 @@
                       (let [{:keys [allowed-tools crew module-index tool-count caps]} tool-ctx
                             progress! (fn [chunk] (comm/on-tool-progress ch session-key tc chunk))
                             host       (cond-> {:session-key session-key :caller-crew crew :progress! progress!}
+                                         (and (= "exec__run" (:name tc)) (get-in tool-ctx [:ctx :exec-limit]))
+                                         (assoc :exec-limit (get-in tool-ctx [:ctx :exec-limit]))
                                          (:cwd tool-ctx) (assoc :turn-cwd (:cwd tool-ctx))
                                          (:turn-id tool-ctx) (assoc :request-id (:turn-id tool-ctx)))
                             opts       {:host-context host
@@ -1014,6 +1017,8 @@
 
 (defn- store-absorbed! [ctx session-key records]
   (doseq [record records]
+    (when-let [limit (:exec-limit ctx)]
+      (command-limit/include! limit record))
     (append-message! ctx session-key (cond-> {:role "user" :content (:input record) :from (:from record)
                                               :attachments (:attachments record)
                                               :names-speakers (:names-speakers record)}
@@ -1617,7 +1622,9 @@
         ack-user-written (when (:dispatch-ack charge) (promise))
         _           (when (and ack-user-written (:input-persisted? charge)) (deliver ack-user-written true))
         charge      (cond-> charge ack-user-written (assoc :ack-user-written ack-user-written))
-        ctx         (assoc (turn-request/build-turn charge) :dispatch-ack-control ack-control)
+        ctx         (assoc (turn-request/build-turn charge)
+                           :dispatch-ack-control ack-control
+                           :exec-limit (command-limit/for-request charge))
         ch          (or (:comm charge) null-comm/channel)
         unavailable (:unavailable-tool-servers ctx)
         _           (when (seq unavailable)
