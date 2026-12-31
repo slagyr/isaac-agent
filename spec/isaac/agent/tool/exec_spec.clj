@@ -50,6 +50,38 @@
             (detach!)
             (store/clear-in-flight! ss session))))))
 
+  (it "says which background commands and monitors are at work, and when that changes"
+    (nexus/-with-nested-nexus {:fs (fs/mem-fs)}
+      (let [session  "lookout"
+            ss       (store/registered-store)
+            release  (promise)
+            changes  (atom 0)
+            args     {"session_key" session "timeout" 60000 "state_dir" support/test-dir}
+            working  #(sut/running-commands support/test-dir)
+            settled? (fn [] (loop [n 0] (cond (empty? (working)) true
+                                              (= n 300) false
+                                              :else (do (Thread/sleep 10) (recur (inc n))))))]
+        (store/mark-in-flight! ss session)
+        (sut/watch-commands! ::lookout #(swap! changes inc))
+        (try
+          (with-redefs [sut/start-process     (fn [_] {:output (future "")})
+                        sut/process-finished? (fn [_ _] (deref release 3000 false))
+                        sut/destroy-process!  (fn [_])]
+            (sut/exec-tool (assoc args "command" "bb ci" "background" true))
+            (sut/exec-tool (assoc args "command" "tail -f tide.log" "monitor" true))
+            (should= [[session "bb ci"] [session "tail -f tide.log"]]
+                     (sort-by second (map (juxt :session :command) (working))))
+            (should (every? #(and (:handle %) (java.time.Instant/parse (:started-at %))) (working)))
+            (should= [] (sut/running-commands "/elsewhere"))
+            (should= 2 @changes)
+            (deliver release false)
+            (should (settled?))
+            (should= 4 @changes))
+          (finally
+            (deliver release false)
+            (sut/unwatch-commands! ::lookout)
+            (store/clear-in-flight! ss session))))))
+
   (it "refuses a background job without a return session or with an unbounded duration"
     (with-redefs [sut/start-process (fn [_] (throw (AssertionError. "started")))]
       (doseq [args [{} {"session_key" "bridge" "timeout" 0}

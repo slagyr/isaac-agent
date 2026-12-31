@@ -14,6 +14,7 @@
     [isaac.foundation.config.env :as env]
     [isaac.foundation.config.loader :as loader])
   (:import
+    [java.time Instant]
     [java.util UUID]
     [java.util.concurrent TimeUnit]))
 
@@ -142,11 +143,13 @@
 
 (defonce ^:private running* (atom {}))
 
-(defn- reserve! [key handle]
+;; {[root session] {handle job}}. Every job has its :command and :started-at;
+;; a monitor's also has its :id, :proc and the rest of what stopping it needs.
+(defn- reserve! [key handle command]
   (let [jobs (swap! running* update key
                     (fn [handles]
                       (if (< (count handles) 4)
-                        (assoc handles handle nil)
+                        (assoc handles handle {:command command :started-at (str (Instant/now))})
                         handles)))]
     (contains? (get jobs key) handle)))
 
@@ -154,6 +157,30 @@
   (swap! running* (fn [jobs]
                     (let [left (dissoc (get jobs key) handle)]
                       (if (seq left) (assoc jobs key left) (dissoc jobs key))))))
+
+(defn running-commands
+  "The background commands and monitors at work under `root`, longest-running first.
+   They live in this process, so another process's are not here."
+  [root]
+  (->> (for [[[job-root session] jobs] @running*
+             :when (= root job-root)
+             [handle {:keys [command started-at]}] jobs]
+         {:session session :handle handle :command command :started-at started-at})
+       (sort-by (juxt :started-at :handle))
+       vec))
+
+(defn watch-commands!
+  "Calls `f`, with no arguments, whenever a background command or monitor starts or
+   finishes, on the thread that caused it: `f` must be quick. `key` names the watch."
+  [key f]
+  (let [handles #(into #{} (mapcat keys) (vals %))]
+    (add-watch running* key (fn [_ _ before after]
+                              (when (not= (handles before) (handles after)) (f))))
+    nil))
+
+(defn unwatch-commands! [key]
+  (remove-watch running* key)
+  nil)
 
 (defn- drained-output! [proc finished?]
   (when-not finished? (destroy-process! proc))
@@ -196,7 +223,7 @@
       (log/ex :exec/background-report-failed e :session (second key) :handle handle))))
 
 (defn- monitored? [{:keys [key id]}]
-  (some? (get-in @running* [key id])))
+  (some? (get-in @running* [key id :id])))
 
 (defn- send-progress! [{:keys [key id record pending done] :as job}]
   (try
@@ -249,7 +276,9 @@
       (monitor/register! record)
       (try
         (let [proc (start-process (assoc args ::monitor pending))
-              job {:key key :id handle :pending pending :record record :proc proc :done (promise)}]
+              job (merge (get-in @running* [key handle])
+                         {:key key :id handle :pending pending :record record :proc proc :done (promise)})]
+          ;; Stopping and finishing lock the job itself, so both must hold this very map.
           (swap! running* assoc-in [key handle] job)
           (future (watch-monitor! job timeout-ms)))
         (catch Exception e
@@ -271,7 +300,7 @@
   (doseq [[[job-root :as key] jobs] @running*
           :when (= root job-root)
           [handle job] jobs
-          :when job]
+          :when (:id job)]
     (try (stop-monitor! key handle monitor/interrupt!)
          (catch Exception e
            (log/ex :exec/monitor-interrupt-failed e :handle handle)))))
@@ -316,7 +345,7 @@
       (str/blank? session) {:isError true :error "background requires a session"}
       (not (first key)) {:isError true :error "background requires an Isaac root"}
       (not (<= 1 timeout-ms 1800000)) {:isError true :error "background timeout must be 1..1800000 ms"}
-      (not (reserve! key handle)) {:isError true :error "4 background commands already running on this session"}
+      (not (reserve! key handle (get args "command"))) {:isError true :error "4 background commands already running on this session"}
       :else
       (try
         (if-let [denied (command-limit/claim! args)]
