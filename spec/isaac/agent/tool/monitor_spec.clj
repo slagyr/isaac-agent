@@ -48,8 +48,29 @@
     (with-redefs [exec/start-process (fn [_] (throw (AssertionError. "started")))]
       (doseq [args [{} {"timeout" 0} {"timeout" 1800001} {"timeout" "later"}
                     {"timeout" 50 "background" true} {"timeout" 50 "session_key" nil}
-                    {"timeout" 50 "monitor_action" "list"}]]
+                    {"timeout" 50 "monitor_action" "stop"}
+                    {"timeout" 50 "monitor_action" "list" "handle" "exec-1"}]]
         (should (:isError (run (merge {"monitor" true "command" "true"} args)))))))
+
+  (it "runs a command whose unused monitor controls were filled in with defaults"
+    (let [filled  {"background" false "monitor" false "monitor_action" "list" "handle" "" "timeout" 30000}
+          done    (promise)
+          detach! (queue/on-waiting! "bridge" #(deliver done (queue/list-held)))]
+      (try
+        (should-contain "aye" (:result (run (merge filled {"command" "echo aye"}))))
+        (let [handle   (:handle (result (merge filled {"command" "echo aye" "background" true})))
+              [record] (deref done 5000 nil)]
+          (should-not-be-nil handle)
+          (should= {:kind :exec :handle handle} (:origin record)))
+        (finally (detach!)))))
+
+  (it "lists monitors when the unused command was filled in blank"
+    (should= [] (:handles (result {"command" "" "background" false "monitor" false "monitor_action" "list" "handle" ""}))))
+
+  (it "says which parameter to omit when a command comes with a stop"
+    (with-redefs [exec/start-process (fn [_] (throw (AssertionError. "started")))]
+      (should= {:isError true :error "monitor_action cannot run a command. To run the command, omit monitor_action."}
+               (run {"command" "true" "monitor_action" "stop" "handle" "exec-1"}))))
 
   (it "publishes complete lines in order to the busy session, keeping a partial line for exit"
     (let [events (java.util.concurrent.LinkedBlockingQueue.)
