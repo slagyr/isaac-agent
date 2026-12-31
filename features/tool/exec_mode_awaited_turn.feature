@@ -13,7 +13,6 @@ Feature: A turn someone is waiting on keeps slow commands in the foreground
       | name   | crew |
       | bridge | main |
 
-  @wip
   Scenario: a turn with an observer is told to wait for its slow commands
     Given the following model responses are queued:
       | type | content       | model |
@@ -22,7 +21,6 @@ Feature: A turn someone is waiting on keeps slow commands in the foreground
     Then the system prompt contains "Someone is waiting for how this turn ends."
     And the system prompt contains "Run slow commands in the foreground"
 
-  @wip
   Scenario: a sub-agent is told to wait, because its last message is its answer
     Given the current session is "bridge"
     And the following model responses are queued:
@@ -34,7 +32,6 @@ Feature: A turn someone is waiting on keeps slow commands in the foreground
     Then the system prompt contains "Someone is waiting for how this turn ends."
     And the system prompt contains "Run slow commands in the foreground"
 
-  @wip
   Scenario: an ordinary chat is still told to keep the conversation available
     Given the following model responses are queued:
       | type | content       | model |
@@ -42,7 +39,6 @@ Feature: A turn someone is waiting on keeps slow commands in the foreground
     When the user sends "Check stock" on session "bridge"
     Then the system prompt contains "Otherwise keep chat available during slow checks."
 
-  @wip
   Scenario: a turn resumed after a restart is still told to wait
     Given the isaac EDN file "turns/t-orig.edn" exists with:
       | path       | value                |

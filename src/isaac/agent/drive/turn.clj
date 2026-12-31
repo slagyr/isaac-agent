@@ -1141,7 +1141,8 @@
                             (empty? tools) :no-registered-tools
                             :else nil)
           build-start-ns  (System/nanoTime)
-          request         (turn-request/build-chat-request p {:boot-files      boot-files
+          request         (turn-request/build-chat-request p {:awaited?        (turn-request/awaited? charge)
+                                                 :boot-files      boot-files
                                                  :sections        (:sections ctx)
                                                  :crew            crew
                                                  :effort          effort
@@ -1347,7 +1348,8 @@
                                   tools      (tools-config/active-tools (:provider link) allowed-tools module-index)]
                               ;; previous-response-id belongs to the model that stored it.
                               (dissoc (turn-request/build-chat-request (:provider link)
-                                                         {:boot-files      boot-files
+                                                         {:awaited?        (turn-request/awaited? charge)
+                                                          :boot-files      boot-files
                                                           :sections        (:sections ctx)
                                                           :crew            crew
                                                           :effort          effort

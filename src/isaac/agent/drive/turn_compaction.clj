@@ -381,7 +381,8 @@
         transcript (with-transcript-lock session-key #(store/active-transcript sess session-key))
         transcript (context-mode/select-transcript context-mode transcript module-index)
         tools       (tools-config/active-tools provider allowed-tools module-index)]
-    (turn-request/build-chat-request provider {:boot-files      boot-files
+    (turn-request/build-chat-request provider {:awaited?        (turn-request/awaited? (:charge ctx))
+                                  :boot-files      boot-files
                                   :sections        (:sections ctx)
                                   :crew            crew
                                   :effort          effort

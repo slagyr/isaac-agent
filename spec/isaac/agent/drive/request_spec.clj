@@ -24,4 +24,9 @@
       (should= "N0NCE-abc123" (:nonce @seen))
       (should= "greenhouse" (:session-key request))
       (should= "spark" (:model request))
-      (should-be-nil (:stateful request)))))
+      (should-be-nil (:stateful request))))
+
+  (it "says when a turn is awaited: when it was submitted with observers"
+    (should= true (sut/awaited? {:observers [[:foreman :bean-work "tide-9"]]}))
+    (should= false (sut/awaited? {:observers []}))
+    (should= false (sut/awaited? {}))))

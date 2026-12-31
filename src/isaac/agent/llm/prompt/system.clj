@@ -31,10 +31,14 @@
 (defn- runtime-section [id text]
   (section id text {:kind :runtime}))
 
+(defn- exec? [{:keys [tools]}]
+  (turn-instructions/has-tool? tools "exec__run"))
+
 (def ^:private tool-guidance
   [[:parallel-tool-calls turn-instructions/parallel-tool-calls-hint (constantly true)]
-   [:background-commands turn-instructions/background-command-hint #(turn-instructions/has-tool? % "exec__run")]
-   [:subagent-delegation turn-instructions/subagent-delegation-hint turn-instructions/spawn-tool?]])
+   [:background-commands turn-instructions/background-command-hint #(and (exec? %) (not (:awaited? %)))]
+   [:foreground-commands turn-instructions/foreground-command-hint #(and (exec? %) (:awaited? %))]
+   [:subagent-delegation turn-instructions/subagent-delegation-hint (comp turn-instructions/spawn-tool? :tools)]])
 
 (def ^:private runtime-framing
   [[:session-identity (fn [{:keys [session-name crew]}] (session-identity-block session-name crew))]
@@ -46,13 +50,14 @@
 
 (defn compose
   "Compose the cached system prefix from turn facts and already resolved contributions.
-   Resolve before selecting effective tools; rendering and inspection never call contributors."
-  [{:keys [soul crew sections boot-files rules-text skill-menu-text tools include-tool-batching-hint? preamble]
+   Resolve before selecting effective tools; rendering and inspection never call contributors.
+   :awaited? says someone takes this turn's last message as its answer."
+  [{:keys [soul crew sections boot-files rules-text skill-menu-text include-tool-batching-hint? preamble]
     :as facts}]
   (let [contributions (or sections (mapv (fn [id text] (section id text {:kind :workspace}))
                                         [:boot-files :rules :skill-menu] [boot-files rules-text skill-menu-text]))
         guidance      (when (not (false? include-tool-batching-hint?))
-                        (for [[id text applicable?] tool-guidance :when (applicable? tools)]
+                        (for [[id text applicable?] tool-guidance :when (applicable? facts)]
                           (agent-section id text)))
         framing       (map (fn [[id text-for]] (runtime-section id (text-for facts))) runtime-framing)
         prefix        (into [] (remove (comp str/blank? :text))

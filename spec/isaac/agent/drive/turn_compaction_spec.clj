@@ -3,6 +3,8 @@
     [isaac.agent.comm.protocol :as comm]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
+    [isaac.agent.drive.request :as turn-request]
+    [isaac.agent.drive.tools-config :as tools-config]
     [isaac.agent.drive.turn-compaction :as sut]
     [isaac.agent.session.store.memory :as memory-store]
     [isaac.agent.session.store.spi :as store]
@@ -106,3 +108,14 @@
           (should (some #(= :session/compaction-completed (:event %)) @log/captured-logs))
           (assert-bulletin-warning :compaction/success "success-lost")))))
 )
+
+(describe "a request rebuilt after compaction"
+  (it "still says that someone awaits the turn"
+    (let [seen (atom nil)]
+      (with-redefs [store/active-transcript       (fn [_ _] [])
+                    tools-config/active-tools     (fn [_ _ _] [])
+                    turn-request/build-chat-request (fn [_ opts] (reset! seen opts))]
+        (#'sut/rebuild-chat-request "crows-nest" {:session-store :store :charge {:observers [:lookout]}})
+        (should= true (:awaited? @seen))
+        (#'sut/rebuild-chat-request "crows-nest" {:session-store :store :charge {}})
+        (should= false (:awaited? @seen))))))

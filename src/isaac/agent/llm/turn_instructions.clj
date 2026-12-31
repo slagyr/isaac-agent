@@ -49,6 +49,16 @@
        "The result wakes you automatically. Wait for that result and apply corrections before writing. "
        "If asked to check a saved file, read it back before reporting once."))
 
+(def foreground-command-hint
+  ;; For a turn submitted with observers: Foreman takes a worker's verdict from
+  ;; the message that ends its turn, and a parent takes a sub-agent's. (isaac-497i)
+  (str "Someone is waiting for how this turn ends. Your last message is taken as your final answer, "
+       "and the result of a background command would arrive too late to be part of it. "
+       "Run slow commands in the foreground, however long they take, with timeout in ms set above "
+       "the expected duration. This takes precedence over what exec__run says about background and "
+       "monitor. Use those only for something you need running while you work, such as a server, and "
+       "never end the turn to wait for a command. End it when the work is done or you are blocked."))
+
 (defn has-tool? [tools tool-name]
   (boolean (some #(= tool-name (if (map? %) (:name %) (str %))) tools)))
 
