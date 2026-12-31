@@ -11,6 +11,8 @@
   isaac.agent.features.helpers.system-prompt/composed-matches-wire)
 (defthen "the assembled system prompt includes these sections in order:"
   isaac.agent.features.helpers.system-prompt/composed-sections-in-order)
+(defthen "the assembled system prompt uses exactly these Agent Markdown sections in order:"
+  isaac.agent.features.helpers.system-prompt/composed-agent-markdown)
 (defthen "the assembled system prompt has these module contributions:"
   isaac.agent.features.helpers.system-prompt/composed-module-contributions)
 (defthen "the duplicate system section {section:string} is reported as a validation error naming {module-a:string} and {module-b:string}"

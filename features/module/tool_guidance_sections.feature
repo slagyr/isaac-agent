@@ -2,7 +2,6 @@ Feature: Agent supplies tool guidance from Markdown
   The tool list and the kind of turn select the guidance. Editing the prose
   cannot grant the crew a tool.
 
-  @wip
   Scenario: a chat with command and delegation tools gets each applicable resource once
     Given default Grover setup
     And the built-in tools are registered

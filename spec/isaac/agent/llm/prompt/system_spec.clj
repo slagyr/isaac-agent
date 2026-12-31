@@ -5,6 +5,14 @@
     [speclj.core :refer [describe it should should=]]))
 
 (describe "system prompt composition"
+  (it "attributes each command mode to its own Agent Markdown resource"
+    (doseq [[awaited? id] [[true :foreground-commands] [false :background-commands]]]
+      (let [sections (sut/compose {:tools ["exec__run"] :awaited? awaited?})
+            command  (first (filter #(= id (:id %)) sections))]
+        (should= {:kind :module :module :isaac.agent
+                  :resource (str "isaac/agent/system-prompt/" (name id) ".md")}
+                 (:origin command)))))
+
   (it "assembles the cached prefix in order without losing its sources"
     (let [beacon {:id :beacon :text "Light on" :origin {:kind :module :module :fixture}}
           sections (sut/compose {:soul "Botanist" :sections [beacon] :crew "basil"

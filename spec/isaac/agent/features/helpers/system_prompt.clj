@@ -1,5 +1,6 @@
 (ns isaac.agent.features.helpers.system-prompt
   (:require
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [gherclj.core :as g]
     [isaac.agent.llm.api.grover :as grover]
@@ -59,6 +60,16 @@
         "soul" (g/should= {:kind :crew :crew "hieronymus"} (:origin section))
         "rules" (g/should= :workspace (get-in section [:origin :kind]))
         nil))))
+
+(defn composed-agent-markdown [table]
+  (let [live (filter :session-name @(:compositions (observation)))
+        sections (filter #(= :isaac.agent (get-in % [:origin :module])) (:sections (first live)))]
+    (g/should= 1 (count live))
+    (g/should= (mapv (comp keyword first) (:rows table)) (mapv :id sections))
+    (doseq [[[_ file] section] (map vector (:rows table) sections)]
+      (let [path (str "isaac/agent/system-prompt/" file)]
+        (g/should= {:kind :module :module :isaac.agent :resource path} (:origin section))
+        (g/should= (str/trim-newline (slurp (io/resource path) :encoding "UTF-8")) (:text section))))))
 
 (defn composed-module-contributions [table]
   (let [{:keys [compositions calls]} (observation)

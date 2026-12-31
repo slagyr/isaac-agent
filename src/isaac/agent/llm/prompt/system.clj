@@ -26,7 +26,8 @@
   {:id id :text text :origin origin})
 
 (defn- agent-section [id text]
-  (section id text {:kind :module :module :isaac.agent}))
+  (section id text {:kind :module :module :isaac.agent
+                    :resource (turn-instructions/resource-path id)}))
 
 (defn- runtime-section [id text]
   (section id text {:kind :runtime}))
