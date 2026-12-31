@@ -7,7 +7,6 @@ Feature: Tool argument privacy in execution logs
       | log.output | memory |
     And a logbook tool that opts out of argument logging
 
-  @wip
   Scenario: The tool still receives the entry
     When tool "logbook" is executed with:
       | entry | meet the pilot |
@@ -20,7 +19,6 @@ Feature: Tool argument privacy in execution logs
       | arguments.entry |
       | meet the pilot  |
 
-  @wip
   Scenario: Rejected and unrecognized input stays out of the log
     When tool "logbook" is executed with:
       | unknown | take the launch |

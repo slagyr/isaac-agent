@@ -358,6 +358,12 @@ Check any side effects before deciding whether to start it again.
 
 ## Tools and directories
 
+Tool authors can set `:log-arguments? false` on the tool definition to
+omit all model arguments from Agent's execution logs. Trusted host
+metadata such as the crew and turn ID remains available. Use generic
+errors for sensitive tools because errors are logged separately.
+The setting leaves provider requests and session transcripts unchanged.
+
 Config uses namespaced keywords for tool identity (`:fs/read`); the model
 sees the wire form (`fs__read`). A namespace glob (`:fs/*` / `fs__`) covers
 every tool in that family. `:all` is a policy token, not a list member — a

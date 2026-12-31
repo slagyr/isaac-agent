@@ -10,7 +10,8 @@
     [isaac.agent.session.store.spi :as store]
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.tool.registry :as sut]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [after around before describe it should should= should-be-nil
+                         should-contain should-not should-not-be-nil should-not-contain]]))
 
 (defn doodad-tool [cfg]
   {:description "Doodad"
@@ -575,6 +576,25 @@
       (let [err (first (filter #(= :error (:level %)) @log/captured-logs))]
         (should-not-be-nil err)
         (should= :tool/execute-failed (:event err))))
+
+    (it "withholds opted-out arguments even on errors, retaining only trusted host metadata"
+      (sut/register! {:name "logbook" :log-arguments? false
+                      :handler (fn [_] (throw (ex-info "Storage unavailable" {})))})
+      (sut/execute "logbook" {:entry "private statement" "extra" "other text"}
+                   #{"logbook"} nil nil {:host-context {:caller-crew "engineer" :request-id "tide"}})
+      (let [events (filter #(= "logbook" (:tool %)) @log/captured-logs)]
+        (should= #{:tool/start :tool/execute-failed} (set (map :event events)))
+        (doseq [event events]
+          (should= {:caller_crew "engineer" :request_id "tide"} (:arguments event)))
+        (should-not-contain "private statement" (pr-str events))
+        (should-not-contain "other text" (pr-str events))))
+
+    (it "keeps the logging option out of provider tool definitions"
+      (sut/register! {:name "logbook" :log-arguments? false :handler identity})
+      (doseq [tools [(sut/tool-definitions)
+                     (sut/tool-definitions #{"logbook"})
+                     (sut/tool-definitions #{"logbook"} {})]]
+        (should= {:name "logbook"} (first (filter #(= "logbook" (:name %)) tools)))))
 
     (it "includes arguments in :tool/start log entry"
       (sut/register! {:name "read" :handler (fn [_] "content")})

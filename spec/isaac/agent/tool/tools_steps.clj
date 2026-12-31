@@ -13,6 +13,7 @@
     [isaac.agent.session.session-steps :as session-steps]
     [isaac.agent.session.store.spi :as session-store-proto]
     [isaac.foundation.nexus :as nexus]
+    [isaac.foundation.root-steps :as root-steps]
     [isaac.agent.comm.delivery.queue :as delivery-queue]
     [isaac.agent.tool.builtin :as builtin]
     [isaac.agent.tool.file :as file]
@@ -226,6 +227,12 @@
 (defn web-search-initialized [_tool]
   (ensure-feature-fs!)
   (builtin/register-all! #{:web/search}))
+
+(defn private-logbook-registered []
+  (when-not (root) (root-steps/in-memory-state "target/test-logbook"))
+  (registry/register! {:name "logbook" :log-arguments? false
+                       :handler (fn [{:strs [entry]}]
+                                  (if entry {:result entry} {:isError true :error "Missing entry"}))}))
 
 (defn nil-tool-registered [name]
   (registry/register! {:name name :description "Returns nil" :handler (fn [_] nil)}))
@@ -706,6 +713,9 @@
    write, edit, exec, grep, glob, web_fetch, web_search, memory_*).
    Required for features that execute tools — most other features
    should skip this unless they actually need to run tools.")
+
+(defgiven "a logbook tool that opts out of argument logging"
+  isaac.agent.tool.tools-steps/private-logbook-registered)
 
 (defgiven #"a tool \"([^\"]+)\" that returns nil is registered" isaac.agent.tool.tools-steps/nil-tool-registered)
 

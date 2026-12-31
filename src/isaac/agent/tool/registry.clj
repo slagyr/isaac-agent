@@ -176,10 +176,11 @@
                    (nil? result)    :nil
                    :else            :other)})
 
-(defn- log-arguments [name arguments host-args]
+(defn- log-arguments [{:keys [name log-arguments?]} arguments host-args]
   ;; Keep scalar call metadata available to telemetry, independent of the
   ;; handler's opt-ins. Never serialize live stores, filesystems or callbacks.
-  (let [arguments (merge arguments (select-keys host-args ["caller_crew" "request_id" "state_dir"]))]
+  (let [arguments (merge (when-not (false? log-arguments?) arguments)
+                         (select-keys host-args ["caller_crew" "request_id" "state_dir"]))]
     (into {}
           (keep (fn [[k v]]
                   (let [kw (if (string? k) (keyword k) k)]
@@ -436,7 +437,7 @@
 (defn- run-handler [name arguments host-context host-args caps]
   (if-let [tool (lookup name)]
     (let [cwd         (tool-cwd host-args)
-          log-args    (log-arguments name arguments host-args)
+          log-args    (log-arguments tool arguments host-args)
           caps*       (or caps (snapshot-caps))
           session-key (get host-args "session_key")]
       (try
@@ -466,7 +467,7 @@
 (defn- execute-call [name arguments caps {:keys [host-context cache cycle]}]
   (let [arguments (model-arguments (or arguments {}))
         host-args (try (host-arguments host-context)
-                       (catch Exception e (log-failure name (log-arguments name arguments nil) nil e)))]
+                       (catch Exception e (log-failure name (log-arguments (lookup name) arguments nil) nil e)))]
     (if (:isError host-args)
       host-args
       (let [call-args (merge arguments host-args)]
@@ -530,14 +531,17 @@
 
 ;; region ----- Prompt Definitions -----
 
+(defn- provider-definition [tool]
+  (dissoc tool :handler :context :builtin? :log-arguments?))
+
 (defn tool-definitions
   "Returns tool definitions suitable for inclusion in an LLM prompt (no handler fn)."
   ([]
-   (mapv #(dissoc % :handler :context :builtin?) (all-tools)))
+   (mapv provider-definition (all-tools)))
   ([allowed-tools]
-   (mapv #(dissoc % :handler :context :builtin?) (all-tools allowed-tools)))
+   (mapv provider-definition (all-tools allowed-tools)))
   ([allowed-tools module-index]
    (ensure-policy-tools! module-index allowed-tools)
-   (mapv #(dissoc % :handler :context :builtin?) (all-tools allowed-tools))))
+   (tool-definitions allowed-tools)))
 
 ;; endregion ^^^^^ Prompt Definitions ^^^^^
