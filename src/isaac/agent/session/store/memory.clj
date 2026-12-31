@@ -46,7 +46,15 @@
           loc  (c/locate-session root id fs*)
           crew (or (when (map? entry-or-id) (:crew entry-or-id))
                    (:crew loc))]
-      (c/write-transcript! root crew id entries fs*))))
+      (c/rewrite-transcript! root crew id entries fs*))))
+
+(defn- archive!
+  "n is the segment that takes the archived entries, nil when history is not retained."
+  [root crew id n archived kept]
+  (c/archive-transcript! (fs/instance)
+                         (c/current-transcript-path root crew id)
+                         (when n (c/frozen-transcript-path root crew id n))
+                         archived kept))
 
 (defn- append-transcript-line! [root session-id entry]
   (when (and root session-id)
@@ -443,8 +451,7 @@
         (let [fs*  (fs/instance)
               loc  (c/locate-session root id fs*)
               crew (get-in @state [:sessions id :crew])]
-          (c/write-ednl! fs* (c/frozen-transcript-path root (or crew (:crew loc)) id n) transcript)
-          (persist-transcript! root id [])
+          (archive! root (or crew (:crew loc)) id n transcript [])
           (persist-entry! root (get-in @state [:sessions id]) nil)))
       true))
 
@@ -472,12 +479,9 @@
                                        (dissoc :effective-history-offset :session-file)
                                        (update :compaction-count inc))))))
       (when root
-        (when (= :retain retention)
-          (let [fs*  (fs/instance)
-                loc  (c/locate-session root id fs*)
-                crew (or (get-in @state [:sessions id :crew]) (:crew loc))]
-            (c/write-ednl! fs* (c/frozen-transcript-path root crew id n) prefix)))
-        (persist-transcript! root id new-current))
+        (let [loc  (c/locate-session root id (fs/instance))
+              crew (or (get-in @state [:sessions id :crew]) (:crew loc))]
+          (archive! root crew id (when (= :retain retention) n) prefix new-current)))
       compaction-entry))
 
   (truncate-after-compaction! [_ name]

@@ -803,3 +803,33 @@
           call {:type "toolCall" :id "c1" :name "exec__run" :arguments {:command "echo hello from the hold"}}
           size #(sut/message-tokens {:role "assistant" :content %})]
       (should= (+ (size [text]) (size [call])) (size [text call])))))
+
+(describe "a transcript line that cannot be read"
+
+  (around [it] (nexus/-with-nexus {:fs (fs/mem-fs)} (log/capture-logs (it))))
+
+  (it "is never written: a garbled argument name is saved as a string"
+    (let [path  (sut/current-transcript-path test-dir crew-id session-id)
+          names [" in scenarios 1-2. " "Bean:" "say \"dry" "" "x)"]
+          entry (fn [f] {:type "message" :message {:arguments (into {} (map (juxt f count)) names)}})]
+      (sut/write-ednl! (fs*) path [(entry keyword)])
+      (should= [(entry identity)] (sut/read-ednl (fs*) path))))
+
+  (it "leaves readable names and awkward values exactly as they were"
+    (let [path  (sut/current-transcript-path test-dir crew-id session-id)
+          entry {:type "message" :a-b? 1 :isaac.comm/text "git log \"a\\\\\"b\" \\\n\ttab\r" :kind :end-turn}]
+      (sut/write-ednl! (fs*) path [entry entry])
+      (should= [entry entry] (sut/read-ednl (fs*) path))
+      (should= [] @log/captured-logs)))
+
+  (it "does not hide the lines after it, even when the damage reads as something else"
+    (let [path (sut/current-transcript-path test-dir crew-id session-id)]
+      (sut/spit*! (fs*) path "{:id \"a\"}\n\"stray\" words\n{:id \"b\"}\n\n{:id \"c\"} {:id \"d\"}\n{:id \"e\n")
+      (should= ["a" "b" "c" "d"] (map :id (sut/read-ednl (fs*) path)))
+      (should= [2 6] (keep :line @log/captured-logs))))
+
+  (it "stays in the current transcript when no history is set aside"
+    (let [path (sut/current-transcript-path test-dir crew-id session-id)]
+      (sut/spit*! (fs*) path "{:id \"a\"}\n{:id \"torn\n{:id \"b\"}\n")
+      (sut/archive-transcript! (fs*) path nil [{:id "a"}] [{:id "b"}])
+      (should= "{:id \"torn\n{:id \"b\"}\n" (fs/slurp (fs*) path)))))

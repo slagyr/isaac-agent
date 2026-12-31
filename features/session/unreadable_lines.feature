@@ -12,7 +12,6 @@ Feature: A transcript line that cannot be read costs only that line
       | name    | crew |
       | logbook | main |
 
-  @wip
   Scenario: the history around an unreadable line can still be read
     Given the isaac file "sessions/main/logbook/0.ednl" exists with:
       """
@@ -28,7 +27,6 @@ Feature: A transcript line that cannot be read costs only that line
       | level | event                       | session | transcript | line |
       | :warn | :transcript/line-unreadable | logbook | 0.ednl     | 2    |
 
-  @wip
   Scenario: an unreadable line does not break the list of sessions
     Given the isaac file "sessions/main/logbook/0.ednl" exists with:
       """
@@ -43,7 +41,6 @@ Feature: A transcript line that cannot be read costs only that line
     Then the stdout contains "logbook"
     And the exit code is 0
 
-  @wip
   Scenario: a session with an unreadable line can still take a turn
     Given the isaac file "sessions/main/logbook/current.ednl" exists with:
       """
@@ -63,7 +60,6 @@ Feature: A transcript line that cannot be read costs only that line
       | message | Close the hatches |
       | message | Hatches closed    |
 
-  @wip
   Scenario: resuming after a crash drops the torn last line and nothing before it
     Given the isaac file "sessions/main/logbook/current.ednl" exists with:
       """
@@ -88,7 +84,6 @@ Feature: A transcript line that cannot be read costs only that line
       | message | Continuing       |
     And the file "sessions/main/logbook/current.ednl" contains "never closed"
 
-  @wip
   Scenario: compaction keeps an unreadable line with the history it sets aside
     Given the isaac file "sessions/main/logbook/current.ednl" exists with:
       """
