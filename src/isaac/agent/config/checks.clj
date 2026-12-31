@@ -13,6 +13,7 @@
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
     [isaac.agent.resource-pool :as pool]
+    [isaac.agent.system-sections :as system-sections]
     [isaac.agent.tool.fs-bounds :as fs-bounds]
     [isaac.agent.tool.names :as names]))
 
@@ -72,6 +73,9 @@
   [{:keys [module-index]}]
   {:errors (vec (manifest-ref-errors module-index))
    :warnings []})
+
+(defn check-system-sections [{:keys [module-index]}]
+  {:errors (system-sections/name-errors module-index) :warnings []})
 
 (defn check-comm-reserved-schema
   [{:keys [module-index]}]

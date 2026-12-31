@@ -2,7 +2,6 @@ Feature: Inspect the system prompt assembled for a turn
   Inspection uses the same ordered contributions that went to the provider.
   Reading an assembled prompt must not call a dynamic contributor again.
 
-  @wip
   Scenario: the greenhouse turn has one composition with the sources of its sections
     Given an Isaac root at "target/test-state"
     And the isaac file "isaac.edn" exists with:
@@ -47,7 +46,6 @@ Feature: Inspect the system prompt assembled for a turn
       | beacon  | isaac.section.beacon  | 1     |
       | lantern | isaac.section.lantern | 1     |
 
-  @wip
   Scenario: two modules cannot own the same public section name
     Given an Isaac root at "target/test-state"
     And the isaac file "isaac.edn" exists with:

@@ -1353,6 +1353,13 @@
   ;; already-loaded named pools even if that cache predates the pool descriptor.
   (assoc (loader/normalize-config cfg) :resource-pools (:resource-pools cfg)))
 
+(defn- dispatch-feature-send! [request max-loops around-send]
+  (let [send! #(bridge/dispatch! (root-dir) request)
+        turn! (if max-loops
+                #(with-redefs [tool-loop/default-max-loops max-loops] (send!))
+                send!)]
+    (if around-send (around-send turn!) (turn!))))
+
 (defn user-sends-on-session
   ([content key-str]
    (user-sends-on-session content key-str nil nil nil))
@@ -1394,7 +1401,9 @@
                          coalesce-key (assoc :coalesce-key coalesce-key))]
      (g/assoc! :channel-events events)
      (g/assoc! :memory-comm-events events)
-     (let [existing-turn-future (g/get :turn-future)
+     (let [around-send          (g/get :around-next-send)
+           _                    (g/dissoc! :around-next-send)
+           existing-turn-future (g/get :turn-future)
            turn-future          (future
                                   (let [result (atom nil)
                                         output (with-out-str
@@ -1403,13 +1412,9 @@
                                                      (with-current-time
                                                        (fn []
                                                          (try
-                                                           (reset! result ((fn []
-                                                                             (let [request (cond-> (assoc send-opts :session-key key-str :input content)
-                                                                             (g/get :next-attachments) (assoc :attachments (g/get :next-attachments)))]
-                                                                               (if max-loops
-                                                                                 (with-redefs [tool-loop/default-max-loops max-loops]
-                                                                                   (bridge/dispatch! (root-dir) request))
-                                                                                 (bridge/dispatch! (root-dir) request))))))
+                                                           (let [request (cond-> (assoc send-opts :session-key key-str :input content)
+                                                                           (g/get :next-attachments) (assoc :attachments (g/get :next-attachments)))]
+                                                             (reset! result (dispatch-feature-send! request max-loops around-send)))
                                                            (catch Exception e
                                                              (reset! result {:error :exception :message (.getMessage e)}))))))))]
                                     {:output  output

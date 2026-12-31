@@ -6,7 +6,8 @@
     [isaac.agent.effort :as effort]
     [isaac.agent.llm.followup :as followup]
     [isaac.agent.llm.http :as llm-http]
-    [isaac.agent.llm.prompt.builder :as builder]))
+    [isaac.agent.llm.prompt.builder :as builder]
+    [isaac.agent.llm.prompt.system :as system]))
 
 ;; region ----- Auth -----
 
@@ -71,9 +72,11 @@
 
 (defn build
   "Build an Anthropic Messages API request body."
-  [{:keys [boot-files crew guidance model nonce origin from rules-text session-name skill-menu-text soul transcript tools max-tokens sections vision]
-     :or   {max-tokens 16000}}]
-  (let [system-text (builder/build-system-text soul (or sections [{:text boot-files} {:text rules-text} {:text skill-menu-text}]) session-name crew nonce true tools)
+  [{:keys [guidance model nonce origin from transcript tools max-tokens vision]
+    :or {max-tokens 16000} :as opts}]
+  (let [;; Messages has historically used the stable prefix without a turn preamble.
+        system-text (system/render
+                      (system/compose (dissoc opts :preamble :include-tool-batching-hint?)))
         messages    (-> (extract-messages transcript nonce guidance origin vision from)
                       vec
                       apply-cache-breakpoints)]

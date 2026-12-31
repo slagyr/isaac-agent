@@ -27,6 +27,19 @@
                  (get-in (:config (loader/load-config-result {:root "/tmp/npmp" :fs mem}))
                          [:resource-pools "decks" :members])))))
 
+  (it "rejects one public section name shared by two modules, even with qualified IDs"
+    (let [index {:fixture.alpha {:manifest {:isaac.agent/system-sections {:alpha/beacon {}}}}
+                 :fixture.beta  {:manifest {:isaac.agent/system-sections {:beacon {}}}}}
+          error (first (:errors (sut/check-system-sections {:module-index index})))]
+      (should= "system-sections.beacon" (:key error))
+      (should (re-find #"fixture.alpha.*fixture.beta" (:value error)))))
+
+  (it "rejects a contributed section that uses a reserved runtime name"
+    (let [index {:fixture {:manifest {:isaac.agent/system-sections {:injection-guard {}}}}}
+          error (first (:errors (sut/check-system-sections {:module-index index})))]
+      (should= "system-sections.injection-guard" (:key error))
+      (should (re-find #"fixture" (:value error)))))
+
   (context "resource pool instances"
     (it "rejects an unknown type and a tide instance without its window"
       (let [{:keys [errors]} (sut/check-resource-pools
