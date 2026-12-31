@@ -11,7 +11,6 @@ Feature: Customize crew system prompts with Markdown
       | provider       | grover     |
       | context-window | 1000000    |
 
-  @wip
   Scenario: a crew replaces one default, inherits another and adds its own section
     Given the isaac file "config/defaults/crew/system-prompt/watch.md" exists with:
       """
@@ -77,7 +76,6 @@ Feature: Customize crew system prompts with Markdown
     And the system prompt does not contain "Sign the logbook."
     And the system prompt does not contain "Include fuel levels."
 
-  @wip
   Scenario: tool guidance stays inapplicable when the crew lacks the corresponding tools
     Given the isaac EDN file "config/crew/lookout.edn" exists with:
       | path        | value       |
@@ -102,7 +100,6 @@ Feature: Customize crew system prompts with Markdown
     And the system prompt does not contain "Check the engine."
     And the system prompt does not contain "Delegate a patrol."
 
-  @wip
   Scenario: a section must contain text
     Given the isaac file "config/crew/lookout.edn" exists with:
       """

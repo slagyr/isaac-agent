@@ -41,6 +41,12 @@
   (or (:system request)
       (some->> (:messages request) (filter system-role?) (map :content) (remove nil?) (str/join "\n\n"))))
 
+(defn- section-tokens [sections]
+  ;; Tool guidance is accounted for in framing after effective tool selection.
+  (into {}
+        (for [{:keys [id text slot]} sections :when (not= :guidance slot)]
+          [(keyword (str (when (= :custom slot) "custom-") (name id) "-tokens")) (text-tokens text)])))
+
 (defn compose
   "The tokens one request carries, broken down by the parts that built it.
 
@@ -53,7 +59,7 @@
         system      (text-tokens (system-text request))
         soul*       (text-tokens soul)
         by-section  (if sections
-                      (into {} (map (fn [{:keys [id text]}] [(keyword (str (name id) "-tokens")) (text-tokens text)]) sections))
+                      (section-tokens sections)
                       {:boot-files-tokens (text-tokens boot-files)
                        :rules-tokens (text-tokens rules-text)
                        :skill-menu-tokens (text-tokens skill-menu-text)})

@@ -11,6 +11,13 @@
     [speclj.core :refer [describe context it should should= should-throw]]))
 
 (describe "config checks"
+  (it "checks section text and protects runtime framing at both configuration levels"
+    (let [cfg {:defaults {:crew {:system-prompt {:tips 42 :briefing "OK"}}}
+               :crew {"pilot" {:system-prompt {:injection-guard "replace" :notes "OK"}}}}
+          errors (:errors (sut/check-system-sections {:config cfg}))]
+      (should= #{"defaults.crew.system-prompt.tips" "crew.pilot.system-prompt.injection-guard"}
+               (set (map :key errors)))))
+
 
   (it "rejects reach in default frequencies"
     (should= [{:key "defaults.frequencies.reach" :value "unknown frequency :reach"}]

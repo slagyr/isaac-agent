@@ -28,7 +28,7 @@
                 (let [compose system/compose
                       observe (fn [facts]
                                 (let [sections (compose facts)]
-                                  (swap! compositions conj {:session-name (:session-name facts)
+                                  (swap! compositions conj {:crew (:crew facts) :session-name (:session-name facts)
                                                             :nonce (:nonce facts) :sections sections})
                                   sections))]
                   (with-redefs-fn (assoc (counted-factories calls) #'system/compose observe) send!))))))
@@ -39,25 +39,26 @@
 
 (defn composed-matches-wire []
   (let [{:keys [compositions calls]} (observation)
-        [{:keys [sections nonce session-name]} :as live] (filterv :session-name @compositions)
+        [{:keys [sections nonce session-name crew]} :as live] (filterv :session-name @compositions)
         wire     (get-in (grover/last-provider-request) [:body :system 0])
         guard    (some #(when (= :injection-guard (:id %)) (:text %)) sections)
         rendered (with-redefs-fn (counted-factories calls) #(system/render sections))]
     (g/should= 1 (count live))
     (g/should= "greenhouse" session-name)
+    (g/should= "hieronymus" crew)
     (g/should= "ephemeral" (get-in wire [:cache_control :type]))
     (g/should (and (seq nonce) (str/includes? (or guard "") nonce)))
     (g/should (= rendered (:text wire)))))
 
 (defn composed-sections-in-order [table]
-  (let [sections (:sections (some #(when (:session-name %) %) @(:compositions (observation))))
+  (let [{:keys [sections crew]} (some #(when (:session-name %) %) @(:compositions (observation)))
         ids (set (map (comp keyword first) (:rows table)))
         relevant (filter #(ids (:id %)) sections)]
     (g/should= (mapv (comp keyword first) (:rows table)) (mapv :id relevant))
     (doseq [[[id fragment] section] (map vector (:rows table) relevant)]
       (g/should (str/includes? (:text section) fragment))
       (case id
-        "soul" (g/should= {:kind :crew :crew "hieronymus"} (:origin section))
+        "soul" (g/should= {:kind :crew :crew crew} (:origin section))
         "rules" (g/should= :workspace (get-in section [:origin :kind]))
         nil))))
 

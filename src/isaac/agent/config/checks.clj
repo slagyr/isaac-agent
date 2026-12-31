@@ -74,8 +74,24 @@
   {:errors (vec (manifest-ref-errors module-index))
    :warnings []})
 
-(defn check-system-sections [{:keys [module-index]}]
-  {:errors (system-sections/name-errors module-index) :warnings []})
+(defn- prompt-errors [prefix settings]
+  (let [prompt (:system-prompt settings)]
+    (when (map? prompt)
+      (for [[id text] prompt
+            :let [problem (cond
+                            (not (simple-keyword? id)) "expected an unqualified section name"
+                            (system-sections/protected-ids id) "protected system section"
+                            (not (string? text)) "expected a string")]
+            :when problem]
+        {:key (str prefix ".system-prompt." (if (keyword? id) (subs (str id) 1) id))
+         :value problem}))))
+
+(defn check-system-sections [{:keys [module-index config]}]
+  {:errors (vec (concat (system-sections/name-errors module-index)
+                        (prompt-errors "defaults.crew" (get-in config [:defaults :crew]))
+                        (mapcat (fn [[crew settings]] (prompt-errors (str "crew." (name crew)) settings))
+                                (:crew config))))
+   :warnings []})
 
 (defn check-comm-reserved-schema
   [{:keys [module-index]}]

@@ -9,6 +9,13 @@
    :tools    [{:name "fs__read"}]})
 
 (describe "accounting/compose"
+  (it "does not charge dormant tool overrides or let a custom name alter totals"
+    (let [parts {:sections [{:id :background-commands :slot :guidance :text "unused"}
+                            {:id :total :slot :custom :text "Hello"}]}
+          totals (sut/compose one-message-request parts)]
+      (should-be-nil (:background-commands-tokens totals))
+      (should= (:total-tokens (sut/compose one-message-request {})) (:total-tokens totals))))
+
 
   (it "measures the system prefix, the tool schemas and the transcript apart"
     (let [c (sut/compose one-message-request {:soul "You are Atticus."})]

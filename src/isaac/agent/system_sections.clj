@@ -38,6 +38,35 @@
       (throw (ex-info "System section contributor must return a map with optional text" {})))
     result))
 
+(defn- public-id [id]
+  (keyword (name id)))
+
+(def protected-ids
+  (into prompt-system/protected-ids (map first) (builtins)))
+
+(defn- configured [settings origin]
+  (into {}
+        (for [[id text] (:system-prompt settings)
+              :when (and (simple-keyword? id) (string? text) (not (protected-ids id)))]
+          [id {:text (str/trim-newline text) :origin origin}])))
+
+(defn- customize [{:keys [config crew module-index]} resolved]
+  (let [crew-id   (some-> crew name)
+        overrides (merge (configured (get-in config [:defaults :crew]) {:kind :defaults})
+                         (configured (get-in config [:crew crew-id]) {:kind :crew :crew crew-id}))]
+    (if (empty? overrides)
+      resolved
+      ;; A missing or tool-only contribution must not resurface as a custom section.
+      (let [registered (into #{} (map (comp public-id :id)) (module-entries module-index))
+            replace-text (fn [{:keys [id text] :as entry}]
+                           (if (str/blank? text)
+                             entry
+                             (merge entry (get overrides (public-id id)))))
+            extra (for [id (sort-by name (remove registered (keys overrides)))]
+                    (assoc (get overrides id) :id id
+                           :slot (if (prompt-system/guidance-ids id) :guidance :custom)))]
+        (into (mapv replace-text resolved) extra)))))
+
 (defn resolve-sections
   "Call each contributor once with crew, session-key, cwd, config, root and fs. Bad contributors are skipped."
   [{:keys [module-index] :as facts}]
@@ -63,7 +92,8 @@
                          nil)
                      (when-let [result (:result outcome)]
                        (assoc result :id id :origin origin))))))
-         vec)))
+         vec
+         (customize facts))))
 
 (defn name-errors
   "Report collisions on public (unqualified) section names without loading factories."

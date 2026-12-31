@@ -60,6 +60,53 @@ the table view clips it to a preview). There is no `crew create`/`edit`
 subcommand: a crew is a config entity, changed with `handbook__configure`
 or `isaac config set`/`unset` like any other.
 
+### System prompt sections
+
+Put shared instructions in `config/defaults/crew/system-prompt/`. Put a
+crew member's own instructions in `config/crew/<id>/system-prompt/`.
+Each plain Markdown file contributes one section named after its filename
+without `.md`. Use the body directly, without YAML frontmatter.
+
+```text
+config/
+  defaults/crew/system-prompt/
+    watch.md
+    background-commands.md
+  crew/
+    engineer/
+      _.edn
+      soul.md
+      system-prompt/
+        background-commands.md
+        logbook.md
+    lookout.md
+```
+
+For example, put `Sign the logbook after every repair.` in
+`engineer/system-prompt/logbook.md`. Only the engineer gets that section.
+Both crews inherit `watch.md`. Where command tools are available, an
+ordinary chat uses the engineer's own `background-commands.md` or falls
+back to the shared file, then to Agent's packaged text. Remove the winning
+file and reload to restore the next source. An awaited turn uses
+`foreground-commands.md` instead.
+
+Existing sections keep their position and conditions. New names appear
+alphabetically after module guidance and before protected runtime text.
+The other Agent guidance names are `parallel-tool-calls` and
+`subagent-delegation`. Deny `:subagent/spawn` in tool settings to prevent
+delegation. That also omits delegation guidance, including any replacement.
+Section text cannot grant tools or override the soul, workspace context
+or runtime safeguards.
+
+**Moving a crew into a directory.** For an existing `engineer.md`, move
+the frontmatter settings into `engineer/_.edn` as an EDN map and its body
+into `engineer/soul.md`. For `engineer.edn`, move the settings into
+`engineer/_.edn` and move any inline soul to `soul.md`. Remove the old
+file before reloading. A file and directory cannot define the same key.
+Likewise, move `defaults.edn` to `defaults/_.edn` when splitting it out.
+Keep each setting in one place. Compact crew files still work for members
+who only need shared sections.
+
 ### Troubleshooting
 
 - **A crew's soul doesn't seem to be in effect.** Confirm it isn't blank —

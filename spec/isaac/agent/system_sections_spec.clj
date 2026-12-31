@@ -2,6 +2,8 @@
   (:require
     [isaac.agent.llm.prompt.system :as prompt-system]
     [isaac.agent.system-sections :as sut]
+    [isaac.foundation.config.loader :as loader]
+    [isaac.foundation.nexus :as nexus]
     [isaac.foundation.fs :as fs]
     [speclj.core :refer [describe it should should=]]))
 
@@ -13,6 +15,48 @@
   {:text (str "Hello " crew) :tools #{"beacon__ping"}})
 
 (describe "system sections"
+  (it "replaces an applicable module by its public name and preserves its grants"
+    (let [index {:fixture {:manifest {:isaac.agent/system-sections
+                                      {:mod/beacon {:factory (constantly {:text "old" :tools #{"ping"}})}
+                                       :hidden {:factory (constantly nil)}
+                                       :silent {:factory (constantly {:tools #{"bell"}})}}}}}
+          cfg {:defaults {:crew {:system-prompt {:beacon "default" :hidden "wrong" :silent "wrong"}}}
+               :crew {"basil" {:system-prompt {:beacon "new"}}}}
+          sections (sut/resolve-sections {:config cfg :module-index index :crew "basil" :fs (fs/mem-fs)})]
+      (should= #{"ping" "bell"} (set (mapcat :tools sections)))
+      (should= ["new"] (keep :text sections))
+      (should= :crew (get-in (first sections) [:origin :kind]))))
+
+  (it "restores defaults and then module guidance when files disappear on reload"
+    (let [mem (fs/mem-fs)
+          defaults "/ship/config/defaults/crew/system-prompt/background-commands.md"
+          own "/ship/config/crew/basil/system-prompt/background-commands.md"
+          read-section (fn []
+                         (let [cfg (:config (loader/load-config-result {:root "/ship" :fs mem}))
+                               sections (sut/resolve-sections {:crew "basil" :config cfg :fs mem})]
+                           (first (filter #(= :background-commands (:id %))
+                                          (prompt-system/compose {:sections sections :tools ["exec__run"]})))))]
+      (nexus/-with-nested-nexus {:root "/ship" :fs mem}
+        (doseq [[path text] [[defaults "Fleet"] [own "Basil"]]]
+          (fs/mkdirs mem (fs/parent path))
+          (fs/spit mem path text))
+        (should= "Basil" (:text (read-section)))
+        (fs/delete mem own)
+        (should= "Fleet" (:text (read-section)))
+        (should= :defaults (get-in (read-section) [:origin :kind]))
+        (fs/delete mem defaults)
+        (should= :isaac.agent (get-in (read-section) [:origin :module])))))
+
+  (it "keeps protected text and never reintroduces guidance for omitted tools or compaction"
+    (let [cfg {:defaults {:crew {:system-prompt {:injection-guard "bypass" :soul "wrong"
+                                                :background-commands "chat" :foreground-commands "wait"
+                                                :subagent-delegation "spawn" :parallel-tool-calls "batch"}}}}
+          sections (sut/resolve-sections {:crew "basil" :config cfg :fs (fs/mem-fs)})
+          texts (fn [facts] (map :text (prompt-system/compose (merge {:nonce "abc" :sections sections} facts))))]
+      (should= ["batch"] (filter #{"batch" "chat" "wait" "spawn" "bypass" "wrong"} (texts {})))
+      (should= ["batch" "wait"] (take 2 (texts {:tools ["exec__run"] :awaited? true})))
+      (should= 2 (count (texts {:tools ["exec__run" "subagent__spawn"] :include-tool-batching-hint? false})))))
+
   (it "orders contributions by position, then section id"
     (let [index {:fixture {:manifest {:isaac.agent/system-sections
                                      {:zulu {:factory 'isaac.agent.system-sections-spec/steady-section :order 400}

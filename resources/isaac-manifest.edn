@@ -554,6 +554,11 @@
       {:type :string,
        :description "Default workdir for new sessions on this crew",
        :validations [:absolute-path?]},
+      :system-prompt
+      {:type :map
+       :key-spec {:type :keyword}
+       :value-spec {:type :ignore}
+       :description "Named Markdown sections. Values must be strings. Crew text overrides defaults by name."}
       :soul
       {:type :string,
        :description
