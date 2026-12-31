@@ -22,6 +22,7 @@
     [clojure.edn :as edn]
     [clojure.set :as set]
     [clojure.string :as str]
+    [clojure.walk :as walk]
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.config.resolve :as resolve]
     [isaac.foundation.fs :as fs]
@@ -828,25 +829,101 @@
 
 ;; region ----- Transcript -----
 
+(defn- parse-forms [s]
+  (if (and fast-parser fast-read-next)
+    (let [eof ::eof
+          p   (fast-parser {:eof eof} s)]
+      (into [] (take-while #(not= eof %) (repeatedly #(fast-read-next p)))))
+    (read-edn-line (str "[" s "\n]"))))
+
+(defn- parse-transcript-line
+  "The entries on one line, or nil when it does not hold entries and nothing else."
+  [line]
+  (let [forms (try (parse-forms line) (catch Exception _ nil))]
+    (when (and (seq forms) (every? map? forms))
+      forms)))
+
+(defn- numbered-lines [s]
+  (->> (str/split-lines s)
+       (map-indexed (fn [i line] [(inc i) line]))
+       (remove (comp str/blank? second))))
+
+(defn- line-count [^String s]
+  (loop [from 0 n 0]
+    (let [i (.indexOf s "\n" (int from))]
+      (if (neg? i)
+        (if (< from (count s)) (inc n) n)
+        (recur (inc i) (inc n))))))
+
+(defn- parse-whole
+  "Every entry of a sound transcript in one pass, or nil when a line needs a
+   closer look. Damage can swallow the lines after it and still parse, so a
+   sound transcript is one entry to a line."
+  [s]
+  (let [forms (try (parse-forms s) (catch Exception _ nil))]
+    (when (and forms (every? map? forms) (= (count forms) (line-count s)))
+      forms)))
+
+(defn- log-unreadable-line!
+  "The entry's :file and :line are the damaged line's, not this source line's."
+  [path n]
+  (let [[file session] (reverse (str/split (str path) #"/"))]
+    (log/log* :warn :transcript/line-unreadable path n :session session :transcript file)))
+
 (defn- read-ednl-unlocked [fs path]
-  (if-not (exists?* fs path)
-    []
-    (let [s (or (slurp* fs path) "")]
-      (if (and fast-parser fast-read-next (seq s))
-        (let [eof ::eof
-              p   (fast-parser {:eof eof} s)]
-          (into [] (take-while #(not= eof %) (repeatedly #(fast-read-next p)))))
-        (->> (str/split-lines s)
-             (remove str/blank?)
-             (mapv read-edn-line))))))
+  (let [s (when (exists?* fs path) (slurp* fs path))]
+    (if (str/blank? s)
+      []
+      (or (parse-whole s)
+          (into []
+                (mapcat (fn [[n line]]
+                          (or (parse-transcript-line line)
+                              (do (log-unreadable-line! path n) nil))))
+                (numbered-lines s))))))
+
+(defn- unreadable-lines
+  "The raw lines a read of path steps over."
+  [fs path]
+  (let [s (when (exists?* fs path) (slurp* fs path))]
+    (when-not (or (str/blank? s) (parse-whole s))
+      (->> (numbered-lines s) (map second) (remove parse-transcript-line) vec))))
 
 (defn read-ednl [fs path]
   (if-let [k (session-key-from-path path)]
     (with-persist-lock k #(read-ednl-unlocked fs path))
     (read-ednl-unlocked fs path)))
 
-(defn write-ednl! [fs path entries]
-  (atomic-spit! fs path (apply str (map write-edn entries))))
+(defn- readable-keyword? [k]
+  (or (re-matches #":[A-Za-z*!_?<>=$&%+.-][A-Za-z0-9*!_?<>=$&%+.'#-]*" (str k))
+      (= [k] (try (parse-forms (str k)) (catch Exception _ nil)))))
+
+(defn- writable-keywords
+  "A garbled tool call can leave a keyword holding spaces or quotes, which
+   prints bare and spoils the whole line. Such a keyword is saved as a string."
+  [entry]
+  (walk/postwalk #(if (and (keyword? %) (not (readable-keyword? %))) (subs (str %) 1) %) entry))
+
+(defn- write-entry [entry]
+  (write-edn (writable-keywords entry)))
+
+(defn write-ednl!
+  "Replaces the transcript at path. raw-lines are unreadable lines to keep; they
+   go first, so crash repair never takes one for a torn last line."
+  ([fs path entries]
+   (write-ednl! fs path entries nil))
+  ([fs path entries raw-lines]
+   (atomic-spit! fs path (apply str (concat (map #(str % "\n") raw-lines)
+                                            (map write-entry entries))))))
+
+(defn archive-transcript!
+  "Sets archived aside in segment-path and leaves kept in current-path.
+   Unreadable lines go with the archive, or stay in current when there is none
+   (segment-path nil: history is not retained)."
+  [fs current-path segment-path archived kept]
+  (let [raw-lines (unreadable-lines fs current-path)]
+    (when segment-path
+      (write-ednl! fs segment-path archived raw-lines))
+    (write-ednl! fs current-path kept (when-not segment-path raw-lines))))
 
 (defn- nested-or-flat-current [root session-id fs]
   (if-let [loc (and fs (resolve-session-loc root session-id fs))]
@@ -883,6 +960,15 @@
   ([root crew session-id entries fs]
    (write-ednl! fs (current-transcript-path root crew session-id) entries)))
 
+(defn rewrite-transcript!
+  "Replaces the readable entries of the current transcript and keeps the rest."
+  ([root session-id entries fs]
+   (let [path (nested-or-flat-current root session-id fs)]
+     (write-ednl! fs path entries (unreadable-lines fs path))))
+  ([root crew session-id entries fs]
+   (let [path (current-transcript-path root crew session-id)]
+     (write-ednl! fs path entries (unreadable-lines fs path)))))
+
 (defn- parse-edn-line [s]
   (try
     (read-edn-line s)
@@ -905,7 +991,7 @@
 
 (defn append-entry! [root session-id entry fs]
   (let [path (nested-or-flat-current root session-id fs)
-        line (write-edn entry)]
+        line (write-entry entry)]
     (mkdirs*! fs (fs/parent path))
     (with-persist-lock session-id
       (fn []
@@ -1378,7 +1464,7 @@
                                              e))))
                                  transcript)]
         (when (pos? (count removed-ids))
-          (write-transcript! root (:id entry) new-transcript fs)
+          (rewrite-transcript! root (:id entry) new-transcript fs)
           (count removed-ids))))))
 
 (defn update-session! [update-entry-fn normalize-ts-fn root identifier updates fs]
@@ -1588,8 +1674,7 @@
         transcript (read-transcript-raw root id fs)
         n          (or (:segment entry) 0)
         dir        (session-dir-for root id fs)]
-    (write-ednl! fs (str dir "/" n ".ednl") transcript)
-    (write-ednl! fs (str dir "/current.ednl") [])
+    (archive-transcript! fs (str dir "/current.ednl") (str dir "/" n ".ednl") transcript [])
     (update-entry-fn root identifier
                      #(assoc % :segment (inc n) :updated-at (now-fn)
                              :last-input-tokens 0 :last-output-tokens 0 :tally-after-id nil)
@@ -1608,9 +1693,9 @@
         dir          (session-dir-for root id fs)
         current-path (str dir "/current.ednl")
         tally        (restart-tally-fields new-current)]
-    (when (= :retain retention)
-      (write-ednl! fs (str dir "/" n ".ednl") prefix))
-    (write-ednl! fs current-path new-current)
+    (archive-transcript! fs current-path
+                         (when (= :retain retention) (str dir "/" n ".ednl"))
+                         prefix new-current)
     (update-entry-fn root identifier
                      (fn [e]
                        (-> e
@@ -1625,26 +1710,17 @@
 ;; endregion ^^^^^ Shared public API ^^^^^
 
 (defn repair-torn-transcript!*
-  "Truncate a torn trailing EDNL line (a crash mid-append) to the last complete
-   line and rewrite the file. Returns the surviving entries when something was
-   dropped, nil when the transcript was already whole or absent."
+  "Drop a torn last line (a crash mid-append) and leave every line before it as
+   it is. Returns the surviving entries when a line was dropped, nil when the
+   transcript was already whole or absent."
   [root session-id fs]
   (let [path (nested-or-flat-current root session-id fs)]
     (when (exists?* fs path)
-      (let [lines (str/split-lines (fs/slurp fs path))
-            valid (loop [n (count lines)]
-                    (if (zero? n)
-                      []
-                      (let [candidate (take n lines)]
-                        (if (every? #(try (read-edn-line %) (catch Exception _ false))
-                                    candidate)
-                          candidate
-                          (recur (dec n))))))]
-        (when (< (count valid) (count lines))
+      (let [lines (mapv second (numbered-lines (or (slurp* fs path) "")))]
+        (when (and (seq lines) (not (parse-transcript-line (peek lines))))
           (log/warn :resume/transcript-repair
                     :session session-id
                     :repair :torn-line
-                    :dropped-lines (- (count lines) (count valid)))
-          (let [entries (mapv read-edn-line valid)]
-            (write-ednl! fs path entries)
-            entries))))))
+                    :dropped-lines 1)
+          (write-ednl! fs path [] (pop lines))
+          (read-ednl fs path))))))
