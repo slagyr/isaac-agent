@@ -7,7 +7,7 @@
     [isaac.agent.crew.cli :as sut]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [around describe it should should= should-contain should-not should-not-contain]]))
 
 (def crew-cfg
   {:crew   {"main" {:model "grover"}
@@ -19,7 +19,7 @@
 
 (describe "crew cli"
 
-  (around [example] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (example)))
+  (around [it] (nexus/-with-nested-nexus {:fs (fs/mem-fs)} (it)))
 
   (it "does not invent a main crew member when the crew table is empty"
     (with-redefs [loader/load-config! (fn [& _] {:crew {} :models {}})]
@@ -54,6 +54,18 @@
         (should= ["project/chess" "role/worker"] (:tags row))
         (should-not (contains? row :soul-source))
         (should-not (contains? row :tags-text)))))
+
+  (it "documents the ordinary and session-specific prompt previews"
+    (let [out (with-out-str (should= 0 (sut/run-fn {:_raw-args ["system-prompt" "--help"]})))]
+      (should-contain "crew system-prompt" out)
+      (should-contain "--session" out)
+      (should-contain "--sections" out)))
+
+  (it "rejects missing or extra crew names and unsupported preview flags"
+    (doseq [args [[] ["a" "b"] ["a" "--session"] ["a" "--unknown"]]]
+      (binding [*err* (java.io.StringWriter.)]
+        (should= 1 (sut/run-fn {:_raw-args (into ["system-prompt"] args)}))
+        (should-contain "crew system-prompt" (str *err*)))))
 
   (it "crew show --help prints subcommand help"
     (let [output (with-out-str (should= 0 (sut/run-fn (assoc crew-opts :_raw-args ["show" "--help"]))))]

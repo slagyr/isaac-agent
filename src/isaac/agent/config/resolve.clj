@@ -132,6 +132,11 @@
           :provider (model-override-provider cfg provider-id provider-cfg model-cfg)
           :context-window (model-override-context-window ctx model-cfg provider-cfg))))))
 
+(defn resolve-soul [crew-cfg crew-id opts]
+  (or (:soul crew-cfg)
+      (loader/read-workspace-file crew-id "SOUL.md" opts)
+      "You are Isaac, a helpful AI assistant."))
+
 (defn resolve-crew-context [cfg crew-id & [opts]]
   (let [cfg          (cond-> cfg
                              (:crew-members opts) (assoc :crew (:crew-members opts))
@@ -149,9 +154,7 @@
         provider-cfg (merge (or (resolve-provider cfg provider-id) {})
                             (select-keys model-cfg [:enforce-context-window :thinking-budget-max :think-mode :stateful])
                             {:module-index (:module-index cfg)})
-        ctx          {:soul           (or (:soul crew-cfg)
-                                          (loader/read-workspace-file crew-id "SOUL.md" opts)
-                                          "You are Isaac, a helpful AI assistant.")
+        ctx          {:soul           (resolve-soul crew-cfg crew-id opts)
                       :model          (:model model-cfg)
                       :model-cfg      model-cfg
                       :crew-cfg       crew-cfg

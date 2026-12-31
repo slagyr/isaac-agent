@@ -11,6 +11,7 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.foundation.config.root :as root]
     [isaac.agent.crew.store :as store]
+    [isaac.agent.crew.system-prompt :as prompt]
     [isaac.foundation.fs :as fs]))
 
 (def option-spec
@@ -188,6 +189,9 @@
   (let [raw-args (or (:_raw-args opts) [])
         subcmd   (first raw-args)]
     (cond
+      (= "system-prompt" subcmd)
+      (prompt/run opts (rest raw-args))
+
       (= "show" subcmd)
       (let [{:keys [options arguments errors]} (parse-with-arguments (rest raw-args))]
         (cond
@@ -215,7 +219,7 @@
         1)
 
       :else
-      (let [{:keys [options errors]} (parse-option-map raw-args)]
+      (let [{:keys [errors]} (parse-option-map raw-args)]
         (cond
           (seq errors)
           (do
@@ -235,4 +239,5 @@
 
 (defmethod cli-api/subcommands :crew [_id]
   [{:name "list" :summary "List configured crew members"}
-   {:name "show" :summary "Show one crew member"}])
+   {:name "show" :summary "Show one crew member"}
+   {:name "system-prompt" :summary "Preview a crew's current system prompt or list section sources"}])

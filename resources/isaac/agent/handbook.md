@@ -107,6 +107,27 @@ Likewise, move `defaults.edn` to `defaults/_.edn` when splitting it out.
 Keep each setting in one place. Compact crew files still work for members
 who only need shared sections.
 
+### Inspect a crew's system prompt
+
+```sh
+isaac crew system-prompt engineer
+isaac crew system-prompt engineer --sections
+isaac crew system-prompt engineer --session bridge
+isaac crew system-prompt engineer --session bridge --sections
+```
+
+Preview the current instructions for an ordinary chat. Use `--session`
+to include an existing session's working directory, tool restrictions and
+dynamic guidance. The session must belong to the named crew member.
+The preview uses current configuration, so a past turn may have received
+different instructions. Inspection sends no model request and leaves the
+conversation unchanged.
+
+Use `--sections` to see the winning sources in prompt order without their
+text. The full preview replaces the session nonce with `<redacted>`.
+Treat the output as private. Workspace files, module contributions and
+instructions you wrote can contain sensitive text.
+
 ### Troubleshooting
 
 - **A crew's soul doesn't seem to be in effect.** Confirm it isn't blank —

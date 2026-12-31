@@ -85,7 +85,7 @@
       (loader/snapshot "session behavior resolution — ambient fallback when caller passes no :config")
       {}))
 
-(defn- default-cwd [root crew-id]
+(defn default-cwd [root crew-id]
   (let [root (if (.endsWith root "/.isaac") root (str root "/.isaac"))]
     (str root "/crew/" crew-id)))
 

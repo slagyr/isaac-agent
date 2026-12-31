@@ -75,6 +75,19 @@
             :skill-menu-text {:type :ignore :description "Advertised skill descriptions injected into the cached system prompt"}
             :provider        {:type :ignore :description "Tools-augmented LLM provider for this turn"}}})
 
+(defn prompt-inputs
+  "Resolve contributions once, then apply the same tool policy to turns and previews."
+  [{:keys [crew crew-members config] :as charge} root session]
+  (let [facts    (select-keys charge [:crew :session-key :cwd :config :module-index])
+        sections (system-sections/resolve-sections (assoc facts :root root))
+        allowed  (tools-config/merge-allowed-tools
+                   (tools-config/allowed-tool-names crew-members crew config)
+                   (mapcat :tools sections))]
+    {:sections sections
+     :allowed-tools (if (:parent session)
+                      (disj allowed "subagent__spawn" "subagent__list" "subagent__cancel")
+                      allowed)}))
+
 (defn build-turn
   "Wraps a resolved charge with per-turn derived state. Charge already holds
    the resolved behavior (model, provider, soul, compaction, effort, etc.),
@@ -90,14 +103,7 @@
                              (when session-store* session-store*))
         session          (when sess (store/get-session sess session-key))
         charge           (assoc charge :cwd (or (:cwd charge) (:cwd session)))
-        sections         (system-sections/resolve-sections {:crew crew :session-key session-key :cwd (:cwd charge)
-                                                             :config (:config charge) :root root
-                                                             :module-index (:module-index charge)})
-        crew-cfg         (get crew-members crew)
-        recall-tools     nil
-        allowed-tools    (tools-config/merge-allowed-tools (tools-config/allowed-tool-names crew-members crew (:config charge))
-                                              (concat (mapcat :tools sections) recall-tools))
-        allowed-tools    (if (:parent session) (apply disj allowed-tools ["subagent__spawn" "subagent__list" "subagent__cancel"]) allowed-tools)
+        {:keys [sections allowed-tools]} (prompt-inputs charge root session)
         unavailable      (tools-config/allowed-unavailable-namespaces
                            (tool-registry/unavailable-namespaces (:module-index charge))
                            crew-members crew (:config charge))
