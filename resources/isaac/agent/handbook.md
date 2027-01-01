@@ -826,7 +826,11 @@ If compaction itself keeps failing (the provider rejects even the
 summarization request), Isaac doesn't retry forever: after three
 consecutive failures the session is marked blocked and further turns are
 refused immediately, with no further provider call, while an attention
-bulletin goes out. Clear it with `isaac sessions unblock <id>` once the
+bulletin goes out. The session tries again by itself: the first message sent
+five minutes or more after the block gets another compaction attempt, and if it
+works, or the conversation now fits the model, the block is gone and the message
+is answered. Each further failure doubles the wait, up to an hour. To not wait,
+clear it with `isaac sessions unblock <id>` once the
 underlying cause (a provider outage, or an oversized single message) is
 addressed: that forgets the failures too, so the session has all three
 attempts again. What was sent while it was blocked is not answered by itself.
@@ -855,8 +859,9 @@ watch the record; modifying model context belongs to context modes.
 ### Troubleshooting
 
 - **A session won't take any more turns and reports it's blocked.** Three
-  consecutive compaction failures tripped the guard. Clear it with `isaac
-  sessions unset <id>.block`; if it re-blocks immediately, the transcript
+  consecutive compaction failures tripped the guard. It tries again with a
+  message sent five minutes later or more; `isaac sessions unblock <id>`
+  clears it now. If it re-blocks immediately, the transcript
   likely has a single oversized entry compaction can't shrink.
 - **Compaction seems to lose more (or less) than expected.** Check
   `compaction.strategy` — `:rubberband` folds everything; `:slinky` only

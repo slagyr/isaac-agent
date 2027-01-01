@@ -1537,7 +1537,9 @@
             (log/info :drive/turn-accepted {:session session-key :crew crew})
             (with-transcript-lock session-key
               #(context-mode/prepare-turn! context-mode (session-store ctx) session-key input))
-            (let [compact-result (check-compaction! ctx session-key {:boot-files      boot-files
+            (let [recovering?    (turn-compaction/recovering? session-key ctx)
+                  compact-result (check-compaction! ctx session-key {:recovering?     recovering?
+                                                                     :boot-files      boot-files
                                                                      :rules-text      rules-text
                                                                      :skill-menu-text skill-menu-text
                                                                      :sections        (:sections ctx)
@@ -1564,7 +1566,9 @@
                 (turn-compaction/compact-failure-turn-result session-key ctx)
 
                 :else
-                (execute-llm-turn! session-key input ctx)))))))))
+                (do
+                  (when recovering? (turn-compaction/recovered! session-key ctx))
+                  (execute-llm-turn! session-key input ctx))))))))))
 
 (defn- record-exception! [session-key e ctx]
   (let [{:keys [provider]} ctx

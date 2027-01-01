@@ -17,7 +17,7 @@
     [isaac.foundation.logger :as log]
     [isaac.foundation.nexus :as nexus])
   (:import (java.nio.charset StandardCharsets)
-           (java.time Instant)))
+           (java.time Duration Instant)))
 
 ;; turn and this namespace call each other. Resolve turn's helpers on first
 ;; use so loading either namespace does not cycle.
@@ -93,7 +93,8 @@
 
 (defn- record-compaction-failure!
   [session-key attempt prompt-tokens provider-name model context-window opts ch result]
-            (let [failures (inc (consecutive-compaction-failures (session-entry opts session-key)))]
+            (let [entry    (session-entry opts session-key)
+                  failures (inc (consecutive-compaction-failures entry))]
               (store/update-session! (session-store opts) session-key {:compaction {:consecutive-failures failures}})
               (when ch
                 (comm/advisory-bulletin! ch session-key {:kind                  :compaction/failure
@@ -105,14 +106,16 @@
                                        session-key
                                        {:block {:reason :compaction-failed
                                                 :at     (str (Instant/now))}})
-                (attention/maybe-notify-conversation-blocked!
-                  (loader/snapshot "conversation-blocked attention")
-                  session-key
-                  {:reason         :compaction-failed
-                   :total-tokens   prompt-tokens
-                   :context-window context-window})
-                (log-compaction-stopped! session-key provider-name model :compaction-failed
-                                         attempt prompt-tokens context-window))
+                ;; A blocked session tries again now and then; only the block itself is news.
+                (when-not (:block entry)
+                  (attention/maybe-notify-conversation-blocked!
+                    (loader/snapshot "conversation-blocked attention")
+                    session-key
+                    {:reason         :compaction-failed
+                     :total-tokens   prompt-tokens
+                     :context-window context-window})
+                  (log-compaction-stopped! session-key provider-name model :compaction-failed
+                                           attempt prompt-tokens context-window)))
               (log/error :session/compaction-failed
                          :session session-key
                          :provider provider-name
@@ -341,15 +344,43 @@
       (blocked-result cfg session-key)
       (context-exhausted-result cfg session-key total-tokens context-window))))
 
+(def ^:private first-recovery-wait-min 5)
+(def ^:private longest-recovery-wait-min 60)
+
+(defn- recovery-wait
+  "How long a blocked session waits before compaction gets another try: twice as long after each failure."
+  [failures]
+  (let [further (-> (- failures max-compaction-attempts) (max 0) (min 10))]
+    (Duration/ofMinutes (min longest-recovery-wait-min (* first-recovery-wait-min (bit-shift-left 1 further))))))
+
+(defn recovery-due?
+  "Whether a blocked session has waited long enough to try compaction again. What made it fail, an
+   outage say, may be over. A block that doesn't say when it began waits for a person."
+  [entry now]
+  (let [since (try (some-> (get-in entry [:block :at]) Instant/parse) (catch Exception _ nil))]
+    (boolean (and since
+                  (not (.isBefore ^Instant now
+                                  (.plus ^Instant since ^Duration (recovery-wait (consecutive-compaction-failures entry)))))))))
+
+(defn recovering?
+  "Whether this turn is a blocked session's next try."
+  [session-key ctx]
+  (recovery-due? (session-entry ctx session-key) (Instant/now)))
+
+(defn recovered! [session-key ctx]
+  (store/unblock! (session-store ctx) session-key)
+  (log/info :session/unblocked :session session-key :reason :recovered))
+
 (defn maybe-blocked-conversation! [session-key ctx]
-  (when (conversation-blocked? session-key ctx)
+  (when (and (conversation-blocked? session-key ctx) (not (recovering? session-key ctx)))
     (blocked-result (or (get-in ctx [:charge :config]) (nexus/get :config)) session-key)))
 
 (defn check-compaction!
   ([session-key opts]
    (run-compaction-check! session-key (merge (nexus/necho) opts) 1 true))
   ([ctx-or-root session-key opts]
-   (run-compaction-check! session-key (merge opts (normalize-ctx ctx-or-root)) 1 true)))
+   ;; A recovering session has to know how compaction went before it goes on.
+   (run-compaction-check! session-key (merge opts (normalize-ctx ctx-or-root)) 1 (not (:recovering? opts)))))
 
 (defn mid-turn-compaction-opts [ctx]
   (let [{:keys [boot-files rules-text skill-menu-text allowed-tools provider]} ctx

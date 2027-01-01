@@ -166,7 +166,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | key          | value              |
       | block.reason | :compaction-failed |
 
-  @wip
   Scenario: a blocked session tries again with a later message, and recovers
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
@@ -192,7 +191,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | block.reason                    |       |
       | compaction.consecutive-failures | 0     |
 
-  @wip
   Scenario: a blocked session whose retry fails stays blocked
     Given the following sessions exist:
       | name | last-input-tokens | block.reason       | block.at             | compaction.consecutive-failures |
@@ -212,7 +210,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | block.reason                    | :compaction-failed |
       | compaction.consecutive-failures | 4                  |
 
-  @wip
   Scenario: a blocked session that now fits its model just answers
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |

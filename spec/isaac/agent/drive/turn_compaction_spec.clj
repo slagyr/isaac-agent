@@ -1,5 +1,6 @@
 (ns isaac.agent.drive.turn-compaction-spec
   (:require
+    [isaac.agent.attention :as attention]
     [isaac.agent.comm.protocol :as comm]
     [isaac.foundation.fs :as fs]
     [isaac.foundation.nexus :as nexus]
@@ -37,6 +38,40 @@
             (should-not-be-nil entry)
             (should= :max-attempts (:reason entry))
             (should= 4 (:attempt entry))))))))
+
+(describe "a blocked session's next try"
+  (it "waits five minutes after the block, then twice as long after each further failure, up to an hour"
+    (let [due? (fn [failures minutes]
+                 (sut/recovery-due? {:block {:reason :compaction-failed :at "2026-10-01T10:00:00Z"}
+                                     :compaction {:consecutive-failures failures}}
+                                    (.plusSeconds (java.time.Instant/parse "2026-10-01T10:00:00Z") (* 60 minutes))))]
+      (doseq [[failures minutes] [[3 5] [4 10] [5 20] [6 40] [7 60] [40 60]]]
+        (should= [failures false true] [failures (due? failures (dec minutes)) (due? failures minutes)]))))
+  (it "does not come when the block doesn't say when it began, or there is none"
+    (let [now (java.time.Instant/parse "2026-10-01T10:00:00Z")]
+      (should= false (sut/recovery-due? {:block {:reason :compaction-failed}} now))
+      (should= false (sut/recovery-due? {:block {:reason :compaction-failed :at "yesterday"}} now))
+      (should= false (sut/recovery-due? {} now))))
+  (it "asks for attention at the block, not again when the try fails, and starts the wait over"
+    (nexus/-with-nexus {:fs (fs/mem-fs)}
+      (let [provider (->StoppingProvider marigold/starcore {:api marigold/sky-api})
+            ss       (memory-store/create-store)
+            notices  (atom 0)
+            fail!    #(sut/perform-compaction! "keel" 1 800 {:session-store ss :context-window 1000
+                                                             :model "test-model" :provider provider})]
+        (log/capture-logs
+          (store/open-session! ss "keel" {:crew "main"})
+          (store/update-session! ss "keel" {:compaction {:consecutive-failures 2}})
+          (with-redefs [compaction/compact! (fn [& _] {:error :rate-limited})
+                        attention/maybe-notify-conversation-blocked! (fn [& _] (swap! notices inc))]
+            (fail!)
+            (should= 1 @notices)
+            (store/update-session! ss "keel" {:block {:reason :compaction-failed :at "2026-10-01T10:00:00Z"}})
+            (fail!)
+            (should= 1 @notices)
+            (should= 4 (get-in (store/get-session ss "keel") [:compaction :consecutive-failures]))
+            (should-not (= "2026-10-01T10:00:00Z" (get-in (store/get-session ss "keel") [:block :at])))
+            (should= 1 (count (filter #(= :session/compaction-stopped (:event %)) @log/captured-logs)))))))))
 
 (deftype ThrowingBulletinComm [kind])
 
