@@ -77,3 +77,41 @@ jobs:
 
       - name: Run bb ci
         run: bb ci
+
+  # Babashka carries its own Java, so the job above never meets a newer one.
+  # From Java 26 on, the HTTP client counts a request timeout until the whole
+  # reply is read; only a run on such a Java shows a long reply being cut off.
+  model-requests-java-27:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NO_COLOR: "1"
+    steps:
+      - name: Check out isaac-agent
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '27'
+
+      - name: Set up Clojure
+        uses: DeLaGuardo/setup-clojure@13.2
+        with:
+          cli: latest
+
+      - name: Cache Clojure dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+            .cpcache
+          key: ${{ runner.os }}-clojure-agent-java27-${{ hashFiles('**/deps.edn', '**/bb.edn') }}
+          restore-keys: |
+            ${{ runner.os }}-clojure-agent-
+
+      - name: Run the model request specs
+        run: clojure -M:spec spec/isaac/agent/llm

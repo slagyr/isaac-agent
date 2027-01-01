@@ -2,6 +2,7 @@
   (:require
      [babashka.http-client :as http]
      [cheshire.core :as json]
+     [clojure.string :as str]
      [isaac.agent.llm.api.grover :as grover]
      [isaac.foundation.logger :as log]
      [isaac.agent.bridge.cancellation :as bridge]
@@ -21,6 +22,16 @@
 (defn- mock-stream-response [status lines]
   {:status status
    :body   (ByteArrayInputStream. (.getBytes (apply str (map #(str % "\n") lines))))})
+
+(defn- read-request!
+  "Reads a whole request. A socket closed with some of it unread resets the
+   connection, and the client loses the reply."
+  [in]
+  (let [head (StringBuilder.)]
+    (while (not (str/ends-with? (str head) "\r\n\r\n"))
+      (.append head (char (.read in))))
+    (dotimes [_ (parse-long (second (re-find #"(?i)content-length: (\d+)" (str head))))]
+      (.read in))))
 
 (describe "LLM HTTP"
 
@@ -233,13 +244,15 @@
       (with-open [server (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
         (future
           (with-open [socket (.accept server)]
-            (.read (.getInputStream socket) (byte-array 4096))
+            (read-request! (.getInputStream socket))
             (let [out   (.getOutputStream socket)
-                  send! (fn [s] (.write out (.getBytes s)) (.flush out))]
-              (send! "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                  send! (fn [s] (.write out (.getBytes s)) (.flush out))
+                  event "data: {\"text\":\"A\"}\n\n"]
+              (send! "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
               (dotimes [_ 6]
-                (send! "data: {\"text\":\"A\"}\n\n")
-                (Thread/sleep 100)))))
+                (send! (str (Integer/toHexString (count event)) "\r\n" event "\r\n"))
+                (Thread/sleep 100))
+              (send! "0\r\n\r\n"))))
         (should= "AAAAAA"
                  (sut/post-sse! (str "http://127.0.0.1:" (.getLocalPort server) "/") {} {} identity
                                 (fn [data acc] (str acc (:text data))) "" {:timeout 300}))))
