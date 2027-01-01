@@ -161,3 +161,73 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
     And session "log-keeper" has chronicle matching:
       | type       | summary                   |
       | compaction | Merged log of three weeks |
+
+  @wip
+  Scenario: a chunk the model says is too long is cut in half and the history is still compacted
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | model          | test-model |
+      | provider       | grover     |
+      | context-window | 670        |
+    And the following sessions exist:
+      | name       | last-input-tokens | compaction.head | #comment                       |
+      | log-keeper | 600               | 0.1             | last provider tokens over line |
+    And session "log-keeper" has transcript:
+      | type    | message.role | message.content                                                                  |
+      | message | user         | Week one: the Marigold cleared port under Cordelia with stores for ninety days   |
+      | message | assistant    | Logged week one with the manifest, the watch bill, and the starcore trim figures |
+      | message | user         | Week two: Joe rerouted the quantum-anvil coolant after the aft junction fouled   |
+      | message | assistant    | Logged week two with the coolant reroute, the junction inspection, and the fix   |
+      | message | user         | Week three: Oscar recalibrated skybeam after the solar flare scrambled its lock  |
+      | message | assistant    | Logged week three with the recalibration, the flare timing, and the new offsets  |
+    And the following model responses are queued:
+      | type  | content                    | model      |
+      | error | context length exceeded    | test-model |
+      | text  | Summary of the first half  | test-model |
+      | text  | Summary of the other half  | test-model |
+      | text  | Summary of week one        | test-model |
+      | text  | Summary of week two        | test-model |
+      | text  | Summary of week three      | test-model |
+      | text  | Merged log of three weeks  | test-model |
+      | text  | Logged.                    | test-model |
+    When the user sends "and week four?" on session "log-keeper"
+    Then the log has entries matching:
+      | level | event                           | reason            |
+      | :info | :session/compaction-chunk-retry | :context-overflow |
+    And the following sessions match:
+      | name       | compaction.consecutive-failures |
+      | log-keeper | 0                               |
+    And session "log-keeper" has chronicle matching:
+      | type       | summary                   |
+      | compaction | Merged log of three weeks |
+
+  @wip
+  Scenario: a chunk that is too long even as a single message counts as one failure
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | model          | test-model |
+      | provider       | grover     |
+      | context-window | 670        |
+    And the following sessions exist:
+      | name       | last-input-tokens | compaction.head | #comment                       |
+      | log-keeper | 600               | 0.1             | last provider tokens over line |
+    And session "log-keeper" has transcript:
+      | type    | message.role | message.content                                                                  |
+      | message | user         | Week one: the Marigold cleared port under Cordelia with stores for ninety days   |
+      | message | assistant    | Logged week one with the manifest, the watch bill, and the starcore trim figures |
+      | message | user         | Week two: Joe rerouted the quantum-anvil coolant after the aft junction fouled   |
+      | message | assistant    | Logged week two with the coolant reroute, the junction inspection, and the fix   |
+      | message | user         | Week three: Oscar recalibrated skybeam after the solar flare scrambled its lock  |
+      | message | assistant    | Logged week three with the recalibration, the flare timing, and the new offsets  |
+    And the following model responses are queued:
+      | type  | content                    | model      |
+      | error | context length exceeded    | test-model |
+      | error | context length exceeded    | test-model |
+    When the user sends "and week four?" on session "log-keeper"
+    Then the turn result is unavailable with retry-after-ms 300000 and reason context-exhausted
+    And the log has entries matching:
+      | level | event                           | reason            |
+      | :info | :session/compaction-chunk-retry | :context-overflow |
+    And the following sessions match:
+      | name       | compaction.consecutive-failures |
+      | log-keeper | 1                               |
