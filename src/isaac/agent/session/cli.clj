@@ -363,6 +363,11 @@
        (filter #(= parent (:parent %)))
        (map :id)))
 
+(declare print-subcommand-help!)
+
+(def ^:private unblock-help ["Usage: isaac sessions unblock <id>"
+                             "Let a blocked session take turns again, with its compaction failures forgotten."])
+
 (defn- run-cancel [opts session-id]
   (cond
     (str/blank? session-id)
@@ -394,6 +399,14 @@
           (binding [*out* *err*]
             (println (str "cannot cancel idle session '" session-id "': no turn is in progress.")))
           1)))))
+
+(defn- run-unblock [opts session-id]
+  (if (str/blank? session-id)
+    (do (apply print-subcommand-help! unblock-help) 1)
+    (case (store/unblock! (:store (install-cli! opts)) session-id)
+      true  (do (println (str "unblocked " session-id)) 0)
+      false (do (println (str "not blocked: " session-id)) 0)
+      (do (println (str "session not found: " session-id)) 1))))
 
 (defn- print-mutation-error! [message]
   (binding [*out* *err*]
@@ -671,6 +684,11 @@
         (apply print-subcommand-help! cancel-help)
         (run-cancel opts (second raw-args)))
 
+      (= "unblock" subcmd)
+      (if (help-requested? (rest raw-args))
+        (apply print-subcommand-help! unblock-help)
+        (run-unblock opts (second raw-args)))
+
       (and subcmd (not (str/starts-with? subcmd "-")))
       (do
         (binding [*out* *err*]
@@ -707,4 +725,5 @@
    {:name "delete"  :summary "Delete a session"}
    {:name "migrate" :summary "Convert leftover jsonl sessions to current.ednl directories"}
    {:name "repair-index" :summary "Rebuild the sessions index from disk"}
-   {:name "cancel"  :summary "Cancel an in-progress turn: sessions cancel <id>"}])
+   {:name "cancel"  :summary "Cancel an in-progress turn: sessions cancel <id>"}
+   {:name "unblock" :summary "Let a blocked session take turns again: sessions unblock <id>"}])

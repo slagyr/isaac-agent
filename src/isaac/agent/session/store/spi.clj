@@ -128,6 +128,16 @@
        (or (not (parked? store session-id))
            (do (clear-in-flight! store session-id) false))))
 
+(defn unblock!
+  "Lets a session whose compaction kept failing take turns again, with its whole
+   budget of compaction attempts: the block alone would return at the next failure.
+   True when it was blocked, false when it was not, nil when there is no such session."
+  [store session-id]
+  (when-let [{:keys [id block]} (get-session store session-id)]
+    (if block
+      (do (update-session! store id {:block nil :compaction {:consecutive-failures 0}}) true)
+      false)))
+
 (defn running-turn?
   "Operator-visible activity, including a turn owned by another process.
    The local reservation remains separate: only the owning process can release it."

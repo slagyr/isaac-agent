@@ -192,7 +192,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | block.reason                    |       |
       | compaction.consecutive-failures | 0     |
 
-  @wip
   Scenario: sessions unblock clears the block and the failures behind it
     Given the following sessions exist:
       | name | last-input-tokens | block.reason       | compaction.consecutive-failures |
@@ -205,7 +204,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | block.reason                    |       |
       | compaction.consecutive-failures | 0     |
 
-  @wip
   Scenario: one more failure after sessions unblock does not block the session again
     Given the following sessions exist:
       | name | last-input-tokens | block.reason       | compaction.consecutive-failures |
@@ -226,7 +224,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | block.reason                    |       |
       | compaction.consecutive-failures | 1     |
 
-  @wip
   Scenario: sessions unblock leaves a session that is not blocked alone
     Given the following sessions exist:
       | name | compaction.consecutive-failures |
@@ -238,7 +235,6 @@ Feature: Context-window guard when compaction cannot save the turn
       | key                             | value |
       | compaction.consecutive-failures | 2     |
 
-  @wip
   Scenario: sessions unblock refuses a missing or unknown session
     When isaac is run with "sessions unblock"
     Then the stdout contains "Usage: isaac sessions unblock <id>"

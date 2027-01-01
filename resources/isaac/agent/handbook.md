@@ -409,7 +409,7 @@ Tool-level knobs, not directory-related:
 - `config:tools.web_search.provider` / `config:tools.web_search.api-key` —
   the only registered web search backend is `:brave`; the key is required
   once a provider is set.
-- `defaults.transcript.max-bytes` (default 262144) caps the UTF-8 bytes in each stored message. Oversized messages retain their head and tail with a truncation marker; the original is not saved elsewhere. Already oversized entries remain in the transcript but are stubbed only in the compaction summary request, so an existing wedged session can retry after `sessions unset <id>.block`.
+- `defaults.transcript.max-bytes` (default 262144) caps the UTF-8 bytes in each stored message. Oversized messages retain their head and tail with a truncation marker; the original is not saved elsewhere. Already oversized entries remain in the transcript but are stubbed only in the compaction summary request, so an existing wedged session can retry after `sessions unblock <id>`.
 - `defaults.tools.max-lines` / `defaults.tools.max-bytes` — global caps on
   a tool result string before head-tail truncation. `defaults.crew.tools
   .max-parallel` caps concurrent tool calls from one model response batch,
@@ -513,8 +513,8 @@ then crew setting).
 `isaac sessions list --since <iso> [--until <iso>]` filters on the session's last update time.
 
 `isaac sessions` subcommands: `list`, `show <id>`, `set <id>.<path>
-<value>` / `unset <id>.<path>` (mutate a stored field — this is how you
-clear a stuck compaction block, see Compaction and context modes), `rename
+<value>` / `unset <id>.<path>` (mutate a stored field), `unblock <id>` (clear
+a stuck compaction block, see Compaction and context modes), `rename
 <old> <new>`, `delete <id>`, `migrate` (convert legacy sessions to the
 current on-disk layout), and `cancel <id>` (stamp `:cancelled` on an
 in-progress turn marker, fire-and-forget).
@@ -810,9 +810,10 @@ If compaction itself keeps failing (the provider rejects even the
 summarization request), Isaac doesn't retry forever: after three
 consecutive failures the session is marked blocked and further turns are
 refused immediately, with no further provider call, while an attention
-bulletin goes out. Clear it with `isaac sessions unset <id>.block` once
-the underlying cause (usually an oversized single message) is addressed;
-the failure counter resets on the next successful turn.
+bulletin goes out. Clear it with `isaac sessions unblock <id>` once the
+underlying cause (a provider outage, or an oversized single message) is
+addressed: that forgets the failures too, so the session has all three
+attempts again. What was sent while it was blocked is not answered by itself.
 
 `context-mode` decides what a turn **replays** to the model, not what's
 stored. The `:isaac.agent/context-mode` berth registers modes by id. Built-ins
