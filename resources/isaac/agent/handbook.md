@@ -436,6 +436,10 @@ Tool-level knobs, not directory-related:
   a tool result string before head-tail truncation. `defaults.crew.tools
   .max-parallel` caps concurrent tool calls from one model response batch,
   per crew.
+- `defaults.tools.old-result-max-chars` (default 2000): once a whole turn
+  has passed, a longer tool result is sent to the model as its start and end,
+  with a note of what was left out. Loaded skills are always sent whole, and
+  the stored transcript keeps every result whole.
 - `defaults.tools.timeout-ms` (60000 when unset) is the deadline every tool
   call runs against. `crew.<id>.tools.timeout-ms` overrides it for one
   crew. A tool's own declared default (exec__run's own `timeout` argument

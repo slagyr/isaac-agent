@@ -1,5 +1,5 @@
 {:id :isaac.agent,
- :version "0.1.124",
+ :version "0.1.125",
  :builtin? true,
  :factory isaac.agent.module/create-module,
  :handbook "isaac/agent/handbook.md",
@@ -712,6 +712,10 @@
        :max-bytes
        {:type :int,
         :description "Max UTF-8 bytes in a tool result string before head-tail truncation"},
+       :old-result-max-chars
+       {:type :int,
+        :description "Max characters of a tool result in requests once a whole turn has passed since it; its start and end are kept (default 2000). Loaded skills stay whole, and so does the stored transcript.",
+        :validations [:positive?]},
        :timeout-ms
        {:type :int,
         :description "Default deadline (ms) for any tool call before the registry returns a timeout error and abandons the work; 60000 when unset. A tool may declare its own default, and a crew may override with :crew <id> :tools :timeout-ms.",

@@ -1149,6 +1149,7 @@
                             :else nil)
           build-start-ns  (System/nanoTime)
           request         (turn-request/build-chat-request p {:module-index    module-index
+                                                 :config          config
                                                  :request-id      *foreman-request-id*
                                                  :awaited?        (turn-request/awaited? charge)
                                                  :boot-files      boot-files
@@ -1358,6 +1359,7 @@
                               ;; previous-response-id belongs to the model that stored it.
                               (dissoc (turn-request/build-chat-request (:provider link)
                                                          {:module-index    module-index
+                                                          :config          config
                                                           :request-id      *foreman-request-id*
                                                           :awaited?        (turn-request/awaited? charge)
                                                           :boot-files      boot-files

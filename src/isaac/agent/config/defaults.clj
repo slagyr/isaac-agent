@@ -72,6 +72,11 @@
   [cfg]
   (select-keys (get-in cfg [:defaults :tools]) [:max-lines :max-bytes]))
 
+(defn old-result-max-chars
+  "How much of an old tool result is still sent. Nil when unset."
+  [cfg]
+  (get-in cfg [:defaults :tools :old-result-max-chars]))
+
 ;; --- tool-call timeout -------------------------------------------------------
 
 (defn tool-timeout-ms

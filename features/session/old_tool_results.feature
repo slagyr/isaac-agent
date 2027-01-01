@@ -17,7 +17,6 @@ Feature: Old tool results are sent shortened
       | name   |
       | purser |
 
-  @wip
   Scenario: a long result is shortened after a whole turn; a loaded skill and the last turn's results stay whole
     Given session "purser" has transcript:
       | type       | message.role | message.content                                                                    | id     | name         | arguments                |

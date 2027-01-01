@@ -421,6 +421,7 @@
         transcript (context-mode/select-transcript context-mode transcript module-index)
         tools       (tools-config/active-tools provider allowed-tools module-index)]
     (turn-request/build-chat-request provider {:awaited?        (turn-request/awaited? (:charge ctx))
+                                  :config          (:config (:charge ctx))
                                   :boot-files      boot-files
                                   :sections        (:sections ctx)
                                   :crew            crew

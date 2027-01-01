@@ -1,11 +1,13 @@
 (ns isaac.agent.drive.request
   (:require
     [c3kit.apron.schema :as schema]
+    [isaac.agent.config.defaults :as defaults]
     [isaac.agent.drive.tools-config :as tools-config]
     [isaac.agent.drive.turn-context :as turn-context]
     [isaac.agent.tool.registry :as tool-registry]
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.provider :as llm-provider]
+    [isaac.agent.session.old-results :as old-results]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.system-sections :as system-sections]
     [isaac.foundation.logger :as log]
@@ -19,7 +21,7 @@
   [charge]
   (boolean (seq (:observers charge))))
 
-(defn build-chat-request [p {:keys [awaited? boot-files crew effort guidance model nonce origin from preamble rules-text session-name skill-menu-text soul transcript tools sections] :as opts}]
+(defn build-chat-request [p {:keys [awaited? boot-files config crew effort guidance model nonce origin from preamble rules-text session-name skill-menu-text soul transcript tools sections] :as opts}]
   (let [prompt-out (api/build-prompt p {:awaited?        awaited?
                                         :boot-files      boot-files
                                         :sections        sections
@@ -34,7 +36,7 @@
                                         :session-name    session-name
                                         :skill-menu-text skill-menu-text
                                         :soul            soul
-                                        :transcript      (turn-context/attach transcript opts)
+                                        :transcript      (turn-context/attach (old-results/shorten-old transcript (defaults/old-result-max-chars config)) opts)
                                         :vision          (get (api/config p) :vision)
                                         :tools           tools})
         stateful   (get (api/config p) :stateful)]
