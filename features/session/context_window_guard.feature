@@ -191,3 +191,58 @@ Feature: Context-window guard when compaction cannot save the turn
       | key                             | value |
       | block.reason                    |       |
       | compaction.consecutive-failures | 0     |
+
+  @wip
+  Scenario: sessions unblock clears the block and the failures behind it
+    Given the following sessions exist:
+      | name | last-input-tokens | block.reason       | compaction.consecutive-failures |
+      | keel | 85                | :compaction-failed | 3                               |
+    When isaac is run with "sessions unblock keel"
+    Then the stdout contains "unblocked keel"
+    And the exit code is 0
+    And session "keel" matches:
+      | key                             | value |
+      | block.reason                    |       |
+      | compaction.consecutive-failures | 0     |
+
+  @wip
+  Scenario: one more failure after sessions unblock does not block the session again
+    Given the following sessions exist:
+      | name | last-input-tokens | block.reason       | compaction.consecutive-failures |
+      | keel | 85                | :compaction-failed | 3                               |
+    And session "keel" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | earlier prompt  |
+      | message | assistant    | earlier reply   |
+    And the following model responses are queued:
+      | type  | content                 | model      |
+      | error | context length exceeded | test-model |
+      | text  | here is my answer       | test-model |
+    When isaac is run with "sessions unblock keel"
+    And the user sends "go" on session "keel"
+    Then the turn result is unavailable with retry-after-ms 300000 and reason context-exhausted
+    And session "keel" matches:
+      | key                             | value |
+      | block.reason                    |       |
+      | compaction.consecutive-failures | 1     |
+
+  @wip
+  Scenario: sessions unblock leaves a session that is not blocked alone
+    Given the following sessions exist:
+      | name | compaction.consecutive-failures |
+      | keel | 2                               |
+    When isaac is run with "sessions unblock keel"
+    Then the stdout contains "not blocked: keel"
+    And the exit code is 0
+    And session "keel" matches:
+      | key                             | value |
+      | compaction.consecutive-failures | 2     |
+
+  @wip
+  Scenario: sessions unblock refuses a missing or unknown session
+    When isaac is run with "sessions unblock"
+    Then the stdout contains "Usage: isaac sessions unblock <id>"
+    And the exit code is 1
+    When isaac is run with "sessions unblock ghost-ship"
+    Then the stdout contains "session not found: ghost-ship"
+    And the exit code is 1
