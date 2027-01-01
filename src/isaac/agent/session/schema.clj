@@ -111,6 +111,10 @@
             :last-input-tokens   (system-managed {:type :int})
             :last-output-tokens  (system-managed {:type :int})
             :tally-after-id      (system-managed {:type :string})
+            :size-ratio          (system-managed {:type   :map
+                                                  :schema {:provider {:type :string}
+                                                           :model    {:type :string}
+                                                           :ratio    {:type :double}}})
             :cache-read          (system-managed {:type :int})
             :cache-write         (system-managed {:type :int})}})
 

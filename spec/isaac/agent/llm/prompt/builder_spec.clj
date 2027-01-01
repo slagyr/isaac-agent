@@ -489,6 +489,11 @@
 
   (context "estimate-tokens"
 
+    (it "counts a tool's parameters, not only its name"
+      (let [tool {:name "fs__read" :parameters {:type "object" :properties {:file_path {:type "string" :description (apply str (repeat 400 "a"))}}}}]
+        (should (< 100 (sut/estimate-tokens {:messages [] :tools [tool]}) 150))
+        (should= 1 (sut/estimate-tokens {:messages [] :tools []}))))
+
     (it "returns at least 1"
       (should= 1 (sut/estimate-tokens "")))
 

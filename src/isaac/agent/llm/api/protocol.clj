@@ -8,6 +8,7 @@
    the impl namespaces all require this one for the protocol."
   (:require
     [c3kit.apron.schema :as schema]
+    [cheshire.core :as json]
     [clojure.string :as str]))
 
 (defprotocol Api
@@ -314,6 +315,13 @@
 
 ;; --- Compaction Utilities ---
 
+(defn chars->tokens
+  "The one guess at how many tokens this many characters are: a quarter as many. Providers count the
+  same text differently, from about this to two thirds more, so what a session has been told by its
+  provider corrects the guess (isaac.agent.session.size-ratio)."
+  [chars]
+  (long (Math/ceil (/ (double (max 0 chars)) 4.0))))
+
 (defn- content-chars [value]
   (cond
     (string? value) (count value)
@@ -321,18 +329,18 @@
                     (content-chars (:text value))
                     (content-chars (:arguments value))
                     (content-chars (:messages value))
-                    (content-chars (:tools value)))
+                    (if (seq (:tools value)) (count (json/generate-string (:tools value))) 0))
     (sequential? value) (reduce + 0 (map content-chars value))
     :else 0))
 
 (defn estimate-tokens
-  "Estimate token count using content chars/4. Maps are measured from
-  message/tool content, never from (str map)."
+  "Estimate token count from content characters. Maps are measured from message content, never from
+  (str map). Tool schemas are measured as they travel: their bulk is their parameters."
   [request]
   (let [chars (if (string? request)
                 (count request)
                 (content-chars request))]
-    (max 1 (long (Math/ceil (/ (double (max 0 chars)) 4.0))))))
+    (max 1 (chars->tokens chars))))
 
 (defn build-summary-request
   "Build a compaction summary request for the given api instance. When `api`

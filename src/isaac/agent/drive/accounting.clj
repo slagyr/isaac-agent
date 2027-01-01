@@ -11,19 +11,20 @@
   (:require
     [cheshire.core :as json]
     [clojure.string :as str]
+    [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.usage :as usage]
     [isaac.foundation.logger :as log]))
 
 ;; region ----- Measurement -----
 
 (defn- text-tokens
-  "Characters over four — the same yardstick the compaction gauge uses. Blank
+  "The same yardstick the compaction gauge uses. Blank
    text is nothing, not the one token `estimate-tokens` floors at."
   [text]
   (let [s (str (or text ""))]
     (if (str/blank? s)
       0
-      (long (Math/ceil (/ (double (count s)) 4.0))))))
+      (api/chars->tokens (count s)))))
 
 (defn- wire-tokens
   "Serialized size over four. Messages and tool schemas travel as JSON, and a
@@ -139,14 +140,18 @@
 
 (defn measuring
   "Wrap a chat-fn so every request it sends is logged with its composition and
-   every reply is reconciled against it."
-  [chat-fn info-fn parts]
+   every reply is reconciled against it. `on-measured` gets the info and the
+   reconciled figures of a reply to that one request. A provider that drives its
+   own loop reports on requests Isaac never saw, so its figures are not passed on."
+  [chat-fn info-fn parts on-measured]
   (fn [request]
     (let [info        (info-fn)
           composition (log-request! info request parts)
           response    (chat-fn request)]
       (when (map? response)
-        (log-measured! info composition response))
+        (let [reconciled (log-measured! info composition response)]
+          (when (and reconciled (< (count (cycle-prompts response)) 2))
+            (on-measured info reconciled))))
       response)))
 
 ;; endregion ^^^^^ Logging ^^^^^

@@ -14,7 +14,6 @@ Feature: Size estimates learn from the provider's own counts
       | model | local            |
       | soul  | You are Atticus. |
 
-  @wip
   Scenario: a summary is cut to fit by the provider's count, not by the first guess
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
@@ -47,7 +46,6 @@ Feature: Size estimates learn from the provider's own counts
       | type       | summary                 |
       | compaction | Merged log of two weeks |
 
-  @wip
   Scenario: what was added since the last reply is sized by the provider's count
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |

@@ -28,6 +28,7 @@
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
+    [isaac.agent.session.size-ratio :as size-ratio]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.tool.command-limit :as command-limit]
     [isaac.agent.tool.memory :as memory]
@@ -311,6 +312,12 @@
                                          :last-output-tokens output-tokens}
                                   cursor (assoc :tally-after-id cursor)))))
     prompt-tokens))
+
+(defn- remember-size-ratio! [ctx session-key info measured]
+  (let [sess    (session-store ctx)
+        learned (size-ratio/learned info measured)]
+    (when (and sess learned)
+      (store/update-session! sess session-key {:size-ratio learned}))))
 
 (defn- declared-gauge-tokens
   "The first-cycle gauge is a fallback when the provider's final request
@@ -1198,7 +1205,7 @@
                              :provider (some-> provider api/display-name)
                              :model    model
                              :cycle    (:n @cycle*)}))
-            measured    (fn [f] (accounting/measuring f acct-info parts))
+            measured    (fn [f] (accounting/measuring f acct-info parts #(remember-size-ratio! ctx session-key %1 %2)))
             chat-fn     (fn [req]
                           (let [provider (:provider @active*)]
                             ((measured (chat-fn-for ch session-key provider req cycle*)) req)))
@@ -1375,10 +1382,13 @@
                             ;; system text as content or an 8-token window
                             ;; looks like it can hold the prompt.
                             (let [window (:context-window link)
-                                  tokens (api/estimate-tokens
-                                           {:content  (str (:system req) (:instructions req))
-                                            :messages (:messages req)
-                                            :tools    (:tools req)})]
+                                  ratio  (size-ratio/ratio (store/get-session (session-store ctx) session-key)
+                                                           (api/display-name (:provider link)) (:model link))
+                                  tokens (size-ratio/scale ratio
+                                           (api/estimate-tokens
+                                             {:content  (str (:system req) (:instructions req))
+                                              :messages (:messages req)
+                                              :tools    (:tools req)}))]
                               (or (not (and window (pos? window)))
                                   (<= tokens window))))
             ;; A walled provider is not called. Fallback models that cannot

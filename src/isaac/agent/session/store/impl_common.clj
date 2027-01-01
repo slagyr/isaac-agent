@@ -26,6 +26,7 @@
     [isaac.foundation.config.loader :as loader]
     [isaac.agent.config.resolve :as resolve]
     [isaac.foundation.fs :as fs]
+    [isaac.agent.llm.api.protocol :as llm]
     [isaac.agent.llm.prompt.builder :as prompt-builder]
     [isaac.foundation.logger :as log]
     [isaac.foundation.naming :as naming]
@@ -125,12 +126,9 @@
     (cond-> (assoc message :content (normalize-message-content role (:content message)))
       (keyword? (:error message)) (update :error str))))
 
-(defn ceil-chars->tokens [chars]
-  (long (Math/ceil (/ (double (max 0 (long chars))) 4.0))))
-
 (defn- text-tokens [text]
   (when (and (string? text) (not (str/blank? text)))
-    (ceil-chars->tokens (count text))))
+    (llm/chars->tokens (count text))))
 
 (defn- tool-call-args-text [content]
   (when (vector? content)

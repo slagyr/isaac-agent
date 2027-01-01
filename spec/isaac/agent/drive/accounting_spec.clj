@@ -76,3 +76,24 @@
               :unaccounted-tokens    -50
               :ratio                 0.5}
              (sut/reconcile {:total-tokens 100} {:prompt-tokens 50}))))
+
+(defn- taught-by [response]
+    (let [taught (atom [])
+          send!  (sut/measuring (constantly response) (constantly {:provider "grover" :model "echo"}) {}
+                                (fn [info measured] (swap! taught conj [info (:reported-prompt-tokens measured)])))]
+      (binding [*out* (java.io.StringWriter.)]
+        (send! {:messages [{:role "user" :content "Water first."}]}))
+      @taught))
+
+(describe "accounting/measuring"
+
+  (it "passes on what the provider counted for the request"
+    (should= [[{:provider "grover" :model "echo"} 900]]
+             (taught-by {:usage {:prompt-tokens 900}})))
+
+  (it "passes nothing on when the provider made several requests of its own"
+    (should= [] (taught-by {:usage        {:prompt-tokens 900}
+                            :cycle-usages [{:prompt-tokens 400} {:prompt-tokens 500}]})))
+
+  (it "passes nothing on when the provider counted nothing"
+    (should= [] (taught-by {}))))

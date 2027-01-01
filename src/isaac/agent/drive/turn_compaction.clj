@@ -11,6 +11,7 @@
     [isaac.agent.session.compaction :as compaction]
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
+    [isaac.agent.session.size-ratio :as size-ratio]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.tool.registry :as tool-registry]
     [isaac.foundation.config.loader :as loader]
@@ -226,10 +227,14 @@
   (when-let [sess (session-store opts)]
     (or (store/get-transcript sess session-key) [])))
 
+(defn- gauge-of [entry tx {:keys [provider model input]}]
+  (compaction/context-gauge entry tx input
+                            (size-ratio/ratio entry (some-> provider api/display-name) model)))
+
 (defn session-gauge [session-key opts]
   (let [entry (or (session-entry opts session-key) {})
         tx    (session-transcript session-key opts)]
-    (compaction/context-gauge entry tx (:input opts))))
+    (gauge-of entry tx opts)))
 
 (defn- transcript-bytes [tx]
   (binding [*print-namespace-maps* false]
@@ -244,10 +249,13 @@
         tx             (session-transcript session-key opts)
         transcript-ms  (elapsed-ms tx-start-ns)
         gauge-start-ns (System/nanoTime)
-        gauge          (compaction/context-gauge entry tx (:input opts))
+        gauge          (gauge-of entry tx opts)
         gauge-ms       (elapsed-ms gauge-start-ns)
         plan-start-ns  (System/nanoTime)
-        plan           (compaction/plan-compaction tx entry context-window)
+        plan           (compaction/plan-compaction tx entry
+                                                    (size-ratio/window-in-guesses
+                                                      (size-ratio/ratio entry (some-> provider api/display-name) model)
+                                                      context-window))
         plan-ms        (elapsed-ms plan-start-ns)
         config-start-ns (System/nanoTime)
         config          (or (:compaction opts)

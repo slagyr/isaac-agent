@@ -11,6 +11,7 @@
     [isaac.foundation.nexus :as nexus]
 
     [isaac.agent.session.context-mode :as context-mode]
+    [isaac.agent.session.size-ratio :as size-ratio]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.session.transcript :as transcript]
     [isaac.agent.tool.builtin :as builtin]
@@ -60,7 +61,7 @@
   (let [s (str input)]
     (if (str/blank? s)
       0
-      (long (Math/ceil (/ (double (count s)) 4.0))))))
+      (llm/chars->tokens (count s)))))
 
 (defn transcript-floor
   "What the active transcript demonstrably holds: every history entry's stamped
@@ -81,12 +82,17 @@
    Assistant output since the cursor counts: only the reply that moved the
    cursor is already covered by :last-output-tokens. A session that cannot be
    answered must never read as empty, because this gauge is what decides
-   whether it is compacted at all."
+   whether it is compacted at all.
+
+   The stamps and the pending input are guesses, so `ratio` corrects them. What
+   the provider counted is used as it is."
   ([session-entry]
    (context-gauge session-entry nil nil))
   ([session-entry transcript]
    (context-gauge session-entry transcript nil))
   ([session-entry transcript pending-input]
+   (context-gauge session-entry transcript pending-input 1.0))
+  ([session-entry transcript pending-input ratio]
    (let [last-in  (or (:last-input-tokens session-entry) 0)
          last-out (or (:last-output-tokens session-entry) 0)
          after-id (:tally-after-id session-entry)
@@ -95,7 +101,7 @@
                     (if (pos? last-in)
                       0
                       (stamped-sum (tally-history-entries transcript))))]
-     (+ last-in last-out delta (pending-input-tokens pending-input)))))
+     (+ last-in last-out (size-ratio/scale ratio (+ delta (pending-input-tokens pending-input)))))))
 
 (defn reset-gauge
   "What a :reset request will carry, in transcript tokens: the last user entry
@@ -138,7 +144,7 @@
    optional pending user input), not lagging session counters."
   [session-key {:keys [session-store charge soul boot-files rules-text skill-menu-text sections
                        context-window model tools nonce guidance origin input
-                       transcript context-mode caller]
+                       transcript context-mode caller provider]
                 :or   {soul ""}}]
   (let [start-ns      (System/nanoTime)
         session-store (or session-store (nexus/get-in [:sessions :store]))
@@ -169,7 +175,9 @@
                                              :tools                        tools
                                               :include-tool-batching-hint? false})
         build-ms      (/ (- (System/nanoTime) build-ns) 1000000.0)
-        estimate      (prompt-builder/estimate-tokens prompt)
+        entry         (when sess (store/get-session sess session-key))
+        ratio         (size-ratio/ratio entry (some-> provider llm/display-name) model)
+        estimate      (size-ratio/scale ratio (prompt-builder/estimate-tokens prompt))
         elapsed-ms    (/ (- (System/nanoTime) start-ns) 1000000.0)]
     (log/debug :session/token-estimate
                :caller caller
@@ -476,6 +484,12 @@
   (or (get-in response [:response :content])
       (:content response)))
 
+(defn- summary-tokens
+  "The guessed size of a request to summarize these messages. Its tools are left out: they are the same
+   few small ones every time, and nothing beside a real window."
+  [api model messages]
+  (llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* messages nil)))
+
 (defn- chunk-budget [context-window]
   ;; Chunk against the full compaction request size, not raw message token sums.
   ;; The provider rejects based on prompt size, so use the model window directly.
@@ -488,7 +502,7 @@
    :tokens        (:tokens compactable)
    :type          (:type (:entry compactable))})
 
-(defn- chunk-plan [model api compactables context-window tool-defs]
+(defn- chunk-plan [model api compactables context-window]
   (let [budget (chunk-budget context-window)]
     (loop [remaining compactables
             current   []
@@ -496,7 +510,7 @@
       (if-let [compactable (first remaining)]
         (let [candidate  (conj current compactable)
               messages   (mapv :message candidate)
-              req-tokens (llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* messages tool-defs))]
+              req-tokens (summary-tokens api model messages)]
           (cond
             (<= req-tokens budget)
             (recur (rest remaining) candidate chunks)
@@ -514,8 +528,8 @@
          :chunks (cond-> chunks
                    (seq current) (conj (mapv :message current)))}))))
 
-(defn- feasible-chunks [model api compactables context-window tool-defs]
-  (let [plan   (chunk-plan model api compactables context-window tool-defs)
+(defn- feasible-chunks [model api compactables context-window]
+  (let [plan   (chunk-plan model api compactables context-window)
         chunks (:chunks plan)]
     (assoc plan :chunks (when (and chunks (> (count chunks) 1)) chunks))))
 
@@ -594,7 +608,7 @@
 
 (defn- summarizer [chat-fn tool-fn model api tool-defs model-cfg compaction-cfg key-str]
   {:summarize      #(summarize-messages chat-fn tool-fn model api % tool-defs model-cfg compaction-cfg)
-   :request-tokens #(llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* % tool-defs))
+   :request-tokens #(summary-tokens api model %)
    :model          model
    :key-str        key-str})
 
@@ -630,41 +644,45 @@
                            (when session-store session-store))
         ctx            {:root root :session-store session-store}
         behavior       (session-ctx/resolve-behavior key-str (assoc ctx :context-window context-window))
+        ;; Everything below is sized by guesses, so they are held against the
+        ;; largest guess that fits the window by the provider's count.
+        ratio           (size-ratio/ratio (store/get-session sess key-str) (some-> api llm/display-name) model)
+        guess-window    (size-ratio/window-in-guesses ratio context-window)
         transcript      (store/get-transcript sess key-str)
         history-entries (effective-history-entries transcript)
         compactables    (mapv (fn [item]
-                                (if (> (:tokens item) context-window)
+                                (if (> (:tokens item) guess-window)
                                   (assoc-in item [:message :content]
-                                            (str "[entry omitted: " (:tokens item) " tokens, larger than the "
+                                            (str "[entry omitted: " (size-ratio/scale ratio (:tokens item)) " tokens, larger than the "
                                                  context-window "-token window]"))
                                   item))
-                              (compactables history-entries context-window))
+                              (compactables history-entries guess-window))
         messages        (mapv :message compactables)
         strategy        (:compaction behavior)
         model-cfg       (or (:model-cfg behavior) {})
         {:keys [compact-count first-kept-entry-id tokens-before]}
-        (compaction-target compactables strategy context-window)
+        (compaction-target compactables strategy guess-window)
         compactable-head (subvec compactables 0 compact-count)
         compacted-ids   (vec (mapcat :ids compactable-head))
         turn-request    (compacted-turn-request compactable-head (subvec compactables compact-count))
         compacted       (subvec messages 0 compact-count)
         _               (ensure-memory-tools-registered!)
         tool-defs       (tool-registry/tool-definitions memory-tool-names)
-        summary-prompt  (llm/build-summary-request api model *compaction-system-prompt* compacted tool-defs)
-        summary-prompt-tokens (llm/estimate-tokens summary-prompt)
-        needs-chunking? (or (> tokens-before context-window)
-                             (> summary-prompt-tokens context-window))
+        summary-prompt-tokens (summary-tokens api model compacted)
+        needs-chunking? (or (> tokens-before guess-window)
+                             (> summary-prompt-tokens guess-window))
         chunks          (when needs-chunking?
-                          (feasible-chunks model api compactable-head context-window tool-defs))
+                          (feasible-chunks model api compactable-head guess-window))
         chunk-messages  (:chunks chunks)
         chunked?        (seq chunk-messages)
         oversized?      (and (= :oversized-single (get-in chunks [:failure :reason]))
-                             (some #(> (or (:tokens %) 0) context-window) compactable-head))
-        chunk-request-tokens (mapv #(llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* % tool-defs)) chunk-messages)
+                             (some #(> (or (:tokens %) 0) guess-window) compactable-head))
+        chunk-request-tokens (mapv #(summary-tokens api model %) chunk-messages)
         _               (log/debug :session/compaction-analysis
                                     :compact-count compact-count
                                     :compactable-count (count compactables)
                                     :context-window context-window
+                                    :size-ratio ratio
                                     :first-kept-entry-id first-kept-entry-id
                                     :history-entry-count (count history-entries)
                                     :model model
