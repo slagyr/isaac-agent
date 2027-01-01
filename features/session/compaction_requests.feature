@@ -229,3 +229,72 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
     And the following sessions match:
       | name       | compaction.consecutive-failures |
       | log-keeper | 1                               |
+
+  @wip
+  Scenario: a summary whose connection is lost is cut in half and the history is still compacted
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | model          | test-model |
+      | provider       | grover     |
+      | context-window | 200        |
+    And the following sessions exist:
+      | name       | last-input-tokens | compaction.head | #comment                       |
+      | log-keeper | 165               | 0.1             | last provider tokens over line |
+    And session "log-keeper" has transcript:
+      | type    | message.role | message.content                                                                  |
+      | message | user         | Week one: the Marigold cleared port under Cordelia with stores for ninety days   |
+      | message | assistant    | Logged week one with the manifest, the watch bill, and the starcore trim figures |
+      | message | user         | Week two: Joe rerouted the quantum-anvil coolant after the aft junction fouled   |
+      | message | assistant    | Logged week two with the coolant reroute, the junction inspection, and the fix   |
+    And the following model responses are queued:
+      | type             | content                 | model      |
+      | connection-reset | closed                  | test-model |
+      | text             | Summary of week one     | test-model |
+      | text             | Summary of week two     | test-model |
+      | text             | Merged log of two weeks | test-model |
+      | text             | Logged.                 | test-model |
+    When the user sends "and week three?" on session "log-keeper"
+    Then the log has entries matching:
+      | level | event                           | reason           | attempt |
+      | :info | :session/compaction-chunk-retry | :connection-lost | 1       |
+    And the following sessions match:
+      | name       | compaction.consecutive-failures |
+      | log-keeper | 0                               |
+    And session "log-keeper" has chronicle matching:
+      | type       | summary                 |
+      | compaction | Merged log of two weeks |
+
+  @wip
+  Scenario: a summary whose connection is lost after three cuts counts as one failure
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | model          | test-model |
+      | provider       | grover     |
+      | context-window | 2000       |
+    And the following sessions exist:
+      | name       | last-input-tokens | compaction.head | #comment                       |
+      | log-keeper | 1900              | 0.1             | last provider tokens over line |
+    And session "log-keeper" has transcript:
+      | type    | message.role | message.content                                                                  |
+      | message | user         | Week one: the Marigold cleared port under Cordelia with stores for ninety days   |
+      | message | assistant    | Logged week one with the manifest, the watch bill, and the starcore trim figures |
+      | message | user         | Week two: Joe rerouted the quantum-anvil coolant after the aft junction fouled   |
+      | message | assistant    | Logged week two with the coolant reroute, the junction inspection, and the fix   |
+      | message | user         | Week three: Oscar recalibrated skybeam after the solar flare scrambled its lock  |
+      | message | assistant    | Logged week three with the recalibration, the flare timing, and the new offsets  |
+      | message | user         | Week four: Cordelia traded two crates of salt for a spare coolant valve          |
+      | message | assistant    | Logged week four with the trade, the valve, and the revised stores               |
+    And the following model responses are queued:
+      | type             | content                 | model      |
+      | connection-reset | closed                  | test-model |
+      | connection-reset | closed                  | test-model |
+      | connection-reset | closed                  | test-model |
+      | connection-reset | closed                  | test-model |
+      | text             | Logged.                 | test-model |
+    When the user sends "and week five?" on session "log-keeper"
+    Then the log has entries matching:
+      | level | event                           | reason           | attempt |
+      | :info | :session/compaction-chunk-retry | :connection-lost | 3       |
+    And the following sessions match:
+      | name       | compaction.consecutive-failures |
+      | log-keeper | 1                               |
