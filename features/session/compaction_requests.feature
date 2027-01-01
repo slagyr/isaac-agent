@@ -230,7 +230,6 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
       | name       | compaction.consecutive-failures |
       | log-keeper | 1                               |
 
-  @wip
   Scenario: a summary whose connection is lost is cut in half and the history is still compacted
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
@@ -264,7 +263,6 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
       | type       | summary                 |
       | compaction | Merged log of two weeks |
 
-  @wip
   Scenario: a summary whose connection is lost after three cuts counts as one failure
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |

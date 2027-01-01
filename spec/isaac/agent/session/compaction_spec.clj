@@ -1188,6 +1188,21 @@
             (should= "compaction" (:type result))
             (should (every? #(str/includes? seen (str "entry-" % "!")) (range 100)))))))
 
+    (it "cuts a summary whose connection is lost at most three times"
+      (let [key-str   "isaac:main:cli:chat:outage"
+            _session  (storage/create-session! test-root key-str)
+            _         (dotimes [n 64]
+                        (storage/append-message! test-root key-str {:role (if (even? n) "user" "assistant")
+                                                                     :content (str "entry-" n)}))
+            calls     (atom 0)
+            mock-chat (fn [_request _tool-fn]
+                        (swap! calls inc)
+                        {:error :connection-lost :message "closed"})
+            result    (sut/compact! key-str {:model "test-model" :soul "You are helpful."
+                                             :context-window 10000 :chat-fn mock-chat})]
+        (should= :connection-lost (:error result))
+        (should= 4 @calls)))
+
     (it "does not retry a second stream-stalled drop on the halved chunks"
       (let [key-str   "isaac:main:cli:chat:stall-twice"
             _session  (storage/create-session! test-root key-str)

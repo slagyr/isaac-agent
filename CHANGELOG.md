@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A compaction summary whose connection is lost is cut in half and retried, up to three times. The retry looked for an error that is no longer reported.
 - A compaction chunk the model refuses as too long is halved until it fits, so an estimate that reads low no longer leaves a long session unable to compact.
 - `isaac sessions unblock <id>` clears a compaction block and the failures behind it, so the session has its whole budget of attempts again (isaac-sqno).
 - A request can choose for itself what it does on a busy session: `:mid-turn-input` on a dispatched request comes before the crew's setting, and `turn.queue/join-waiting!` lets everything waiting on a session join its running turn.

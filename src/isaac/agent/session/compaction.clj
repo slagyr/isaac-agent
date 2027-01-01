@@ -524,13 +524,22 @@
     request
     (assoc request :effort (or (:effort compaction-cfg) 2))))
 
-(defn- transport-class-failure? [response]
+(defn- dropped-retry-limit
+  "How many times a dropped summary may be cut in half before the drop counts.
+   Providers hang up on a long request, and a smaller one may finish first; an
+   outage drops every size, so the cuts are bounded."
+  [response]
   (let [err (response-error response)
         msg (or (:message response)
                 (get-in response [:response :message])
                 (when (string? err) err))]
-    (or (= :stream-stalled err)
-        (and (= :llm-error err) (= "closed" msg)))))
+    (cond
+      (= :connection-lost err) 3
+      (= :stream-stalled err) 1
+      (and (= :llm-error err) (= "closed" msg)) 1
+      :else 0)))
+
+(defn- too-long? [response] (= :context-overflow (response-error response)))
 
 (defn- summarize-messages [chat-fn tool-fn model api messages tool-defs model-cfg compaction-cfg]
   (let [request (-> (llm/build-summary-request api model *compaction-system-prompt* messages tool-defs)
@@ -545,75 +554,62 @@
       [messages]
       [(subvec (vec messages) 0 mid) (subvec (vec messages) mid)])))
 
-(defn- summarize-chunk [chat-fn tool-fn model api messages tool-defs model-cfg compaction-cfg]
-  (summarize-messages chat-fn tool-fn model api messages tool-defs model-cfg compaction-cfg))
+(declare merge-summaries)
 
-(defn- summarize-with-half-retry [chat-fn tool-fn model api messages tool-defs model-cfg compaction-cfg key-str]
-  (let [response (summarize-chunk chat-fn tool-fn model api messages tool-defs model-cfg compaction-cfg)]
-    (if-not (and (response-error response) (transport-class-failure? response))
+(defn- summarize-in-halves
+  "Summarizes messages, cutting them in half and merging the two summaries when
+   the connection drops (see dropped-retry-limit) or, with :halve-too-long?, for
+   as long as the model says they are too long. Chunks are cut by an estimate,
+   which can be well under what the model counts."
+  [{:keys [request-tokens summarize model key-str halve-too-long?] :as opts} drops messages]
+  (let [response (summarize messages)
+        dropped? (< drops (dropped-retry-limit response))]
+    (if-not (and (> (count messages) 1)
+                 (or dropped? (and halve-too-long? (too-long? response))))
       response
       (let [halves (split-messages-in-half messages)
-            before (llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* messages tool-defs))
-            after  (llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* (first halves) tool-defs))]
+            drops  (if dropped? (inc drops) drops)]
         (log/info :session/compaction-chunk-retry
                   :session key-str
                   :model model
-                  :attempt 1
-                  :tokens-before before
-                  :tokens-after after)
+                  :reason (response-error response)
+                  :attempt (max 1 drops)
+                  :messages (count messages)
+                  :tokens-before (request-tokens messages)
+                  :tokens-after (request-tokens (first halves)))
         (loop [remaining halves
                summaries []]
           (if-let [half (first remaining)]
-            (let [retry-response (summarize-chunk chat-fn tool-fn model api half tool-defs model-cfg compaction-cfg)]
-              (if (response-error retry-response)
-                retry-response
-                (recur (rest remaining) (conj summaries (response-content retry-response)))))
-            (if (> (count summaries) 1)
-              (summarize-chunk chat-fn tool-fn model api
-                               (mapv (fn [summary] {:role "user" :content summary}) summaries)
-                               tool-defs model-cfg compaction-cfg)
-              {:message {:content (first summaries)}})))))))
-
-(defn- too-long? [response] (= :context-overflow (response-error response)))
-
-(defn- summarize-until-it-fits
-  "Summarizes a chunk, halving it for as long as the model says it is too long.
-   Chunks are cut by an estimate, which can be well under what the model counts."
-  [summarize merge-summaries messages model key-str]
-  (let [response (summarize messages)]
-    (if-not (and (too-long? response) (> (count messages) 1))
-      response
-      (do
-        (log/info :session/compaction-chunk-retry
-                  :session key-str
-                  :model model
-                  :reason :context-overflow
-                  :messages (count messages))
-        (loop [remaining (split-messages-in-half messages)
-               summaries []]
-          (if-let [half (first remaining)]
-            (let [response (summarize-until-it-fits summarize merge-summaries half model key-str)]
+            (let [response (summarize-in-halves opts drops half)]
               (if (response-error response)
                 response
                 (recur (rest remaining) (conj summaries (response-content response)))))
-            (merge-summaries summaries)))))))
+            (merge-summaries opts drops summaries)))))))
 
-(defn- chunked-response [ctx key-str chat-fn model api chunks tool-defs model-cfg compaction-cfg]
-  (let [tool-fn   (partial (compaction-tool-fn key-str) ctx)
-        summarize #(summarize-with-half-retry chat-fn tool-fn model api % tool-defs model-cfg compaction-cfg key-str)
-        ;; Summaries are short. One that is refused as too long is a failure, not something to halve again.
-        merge-summaries (fn [summaries] (summarize (mapv (fn [summary] {:role "user" :content summary}) summaries)))]
-    (log/info :session/compaction-chunked :session key-str :model model :chunks (count chunks))
-    (loop [remaining chunks
-           summaries  []]
-      (if-let [chunk (first remaining)]
-        (let [response (summarize-until-it-fits summarize merge-summaries chunk model key-str)]
-          (if (response-error response)
-            response
-            (recur (rest remaining) (conj summaries (response-content response)))))
-        (if (> (count summaries) 1)
-          (merge-summaries summaries)
-          {:message {:content (first summaries)}})))))
+(defn- merge-summaries
+  "Summaries are short: one the model calls too long is a failure, not something to halve."
+  [opts drops summaries]
+  (summarize-in-halves (dissoc opts :halve-too-long?) drops
+                       (mapv (fn [summary] {:role "user" :content summary}) summaries)))
+
+(defn- summarizer [chat-fn tool-fn model api tool-defs model-cfg compaction-cfg key-str]
+  {:summarize      #(summarize-messages chat-fn tool-fn model api % tool-defs model-cfg compaction-cfg)
+   :request-tokens #(llm/estimate-tokens (llm/build-summary-request api model *compaction-system-prompt* % tool-defs))
+   :model          model
+   :key-str        key-str})
+
+(defn- chunked-response [opts chunks]
+  (log/info :session/compaction-chunked :session (:key-str opts) :model (:model opts) :chunks (count chunks))
+  (loop [remaining chunks
+         summaries []]
+    (if-let [chunk (first remaining)]
+      (let [response (summarize-in-halves (assoc opts :halve-too-long? true) 0 chunk)]
+        (if (response-error response)
+          response
+          (recur (rest remaining) (conj summaries (response-content response)))))
+      (if (> (count summaries) 1)
+        (merge-summaries opts 0 summaries)
+        {:message {:content (first summaries)}}))))
 
 (defn compact!
   "Compact a session's conversation history into a summary.
@@ -695,10 +691,11 @@
                                     :summary-prompt-tokens summary-prompt-tokens
                                     :tokens-before tokens-before))
         _               (reset! last-compaction-request* nil)
+        summarizer      (summarizer chat-fn (partial (compaction-tool-fn key-str) ctx)
+                                    model api tool-defs model-cfg strategy key-str)
         response        (if chunked?
-                          (chunked-response ctx key-str chat-fn model api chunk-messages tool-defs model-cfg strategy)
-                          (summarize-with-half-retry chat-fn (partial (compaction-tool-fn key-str) ctx)
-                                                     model api compacted tool-defs model-cfg strategy key-str))]
+                          (chunked-response summarizer chunk-messages)
+                          (summarize-in-halves summarizer 0 compacted))]
     (when compaction-llm-done
       (deliver compaction-llm-done true))
     (if (response-error response)
