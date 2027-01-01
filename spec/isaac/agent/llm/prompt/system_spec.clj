@@ -5,6 +5,17 @@
     [speclj.core :refer [describe it should should=]]))
 
 (describe "system prompt composition"
+  (it "selects conditional text from the final wire names without changing the section"
+    (let [plain {:id :plain :text "Ordinary"}
+          gated {:id :watch :text "Watch" :requires-tool "beacon__ping"}
+          select (fn [tools]
+                   (filterv #{plain gated}
+                            (sut/compose {:sections [plain gated] :tools tools})))]
+      (should= [plain gated] (select ["beacon__ping"]))
+      (should= [plain gated] (select [{:name "beacon__ping"}]))
+      (should= [plain] (select [{:name "beacon__ping_other"}]))
+      (should= [plain] (select nil))))
+
   (it "attributes each command mode to its own Agent Markdown resource"
     (doseq [[awaited? id] [[true :foreground-commands] [false :background-commands]]]
       (let [sections (sut/compose {:tools ["exec__run"] :awaited? awaited?})

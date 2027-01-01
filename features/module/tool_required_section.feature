@@ -23,7 +23,6 @@ Feature: Show module guidance only for tools available on this turn
       | model       | local       |
       | tools.allow | ["fs/read"] |
 
-  @wip
   Scenario: Guidance reaches only the provider request that advertises the tool
     Given the following sessions exist:
       | name   | crew     |
@@ -39,7 +38,6 @@ Feature: Show module guidance only for tools available on this turn
     Then the system prompt contains "The buoy is afloat."
     And the system prompt does not contain "Run the buoy diagnostics."
 
-  @wip
   Scenario: A replacement inherits the requirement in a prompt preview
     Given the isaac file "config/defaults/crew/system-prompt/buoy-diagnostics.md" exists with:
       """

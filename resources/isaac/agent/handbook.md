@@ -1052,6 +1052,12 @@ sorted by ascending order then id. Workspace contributions are boot files (100),
 rules (200), and skill menu (300). A failed contributor is skipped and warned
 about; it cannot prevent a turn. Section tokens are logged separately per request.
 
+A section can require a tool by returning `:requires-tool "exec__run"`
+alongside its text. Agent includes the section only when the final tool list
+contains that exact wire name. The condition also applies to Markdown
+replacements and prompt previews. It never grants the tool. Leave `:tools`
+out when the section only describes an existing capability.
+
 ## Pending human approvals
 
 A module can declare `:isaac.agent/approval-sources {<id> {:factory <symbol>}}`

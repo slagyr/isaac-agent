@@ -1,2 +1,3 @@
 {:id :isaac.section.buoy :version "0.1.0" :factory isaac.foundation.module.protocol/module
- :isaac.agent/system-sections {:beacon {:factory isaac.section.buoy/section}}}
+ :isaac.agent/system-sections {:beacon {:factory isaac.section.buoy/section}
+                                :buoy-diagnostics {:factory isaac.section.buoy/diagnostics}}}

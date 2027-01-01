@@ -56,6 +56,10 @@
       (for [[id text applicable?] tool-guidance :when (applicable? facts)]
         (or (get by-id id) (agent-section id text))))))
 
+(defn- available? [tools {:keys [requires-tool] :as section}]
+  (or (not (contains? section :requires-tool))
+      (and (string? requires-tool) (turn-instructions/has-tool? tools requires-tool))))
+
 (defn compose
   "Compose the cached system prefix from turn facts and already resolved contributions.
    Resolve before selecting effective tools; rendering and inspection never call contributors.
@@ -64,7 +68,7 @@
     :as facts}]
   (let [contributions (or sections (mapv (fn [id text] (section id text {:kind :workspace}))
                                         [:boot-files :rules :skill-menu] [boot-files rules-text skill-menu-text]))
-        slots         (group-by :slot contributions)
+        slots         (group-by :slot (filter #(available? (:tools facts) %) contributions))
         guidance      (applicable-guidance facts (:guidance slots))
         framing       (map (fn [[id text-for]] (runtime-section id (text-for facts))) runtime-framing)
         prefix        (into [] (remove (comp str/blank? :text))
