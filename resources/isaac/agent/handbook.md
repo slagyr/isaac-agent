@@ -60,6 +60,16 @@ the table view clips it to a preview). There is no `crew create`/`edit`
 subcommand: a crew is a config entity, changed with `handbook__configure`
 or `isaac config set`/`unset` like any other.
 
+### Context for this turn
+
+An installed module can supply a short data note alongside the current user
+message when its required tool is offered. This note is visible to the model
+for that request. It grants no authority. The stored message and the cached
+system prompt stay unchanged. To remove a module's notes, withhold the
+associated tool from that crew member or disable the module's context
+setting. Check the effective tools if an expected note is missing. A module
+that fails or takes too long may be skipped.
+
 ### System prompt sections
 
 Put shared instructions in `config/defaults/crew/system-prompt/`. Put a

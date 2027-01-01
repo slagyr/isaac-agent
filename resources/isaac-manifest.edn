@@ -17,6 +17,12 @@
                 :schema {:type :map :key-spec {:type :keyword}
                          :value-spec {:type :map
                                       :schema {:factory {:type :symbol :validations [:present?]}}}}}
+               :turn-context
+               {:description "Transient data for the current user message when the required tool is offered."
+                :schema {:type :map :key-spec {:type :keyword}
+                         :value-spec {:type :map
+                                      :schema {:factory {:type :symbol :validations [:present?]}
+                                               :requires-tool {:type :string :validations [:present?]}}}}}
                :system-sections
                {:description "Ordered, provider-neutral system prompt section contributors."
                 :schema {:type :map :key-spec {:type :keyword}
