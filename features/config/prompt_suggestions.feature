@@ -4,8 +4,12 @@ Feature: Explicit validation suggests likely prompt section names
     And the isaac file "config/isaac.edn" exists with:
       """
       {:defaults {:frequencies {:crew :engineer}}
-       :models {:local {:model "test-model" :provider :grover}}
-       :crew {:engineer {:model :local}}}
+       :models {:local {:model "test-model" :provider :anthropic}}
+       :providers {:anthropic {}}}
+      """
+    And the isaac file "config/crew/engineer/_.edn" exists with:
+      """
+      {:model :local}
       """
 
   @wip
@@ -52,9 +56,12 @@ Feature: Explicit validation suggests likely prompt section names
       """
       {:defaults {:frequencies {:crew :engineer}
                   :crew {:system-prompt {:watcher "Deck" :watches "Dock"}}}
-       :crew {:engineer {:model :local :system-prompt {:watched "Tied" :logbook "Record"
-                                                       :background-commands "Wait"}}}
-       :models {:local {:model "test-model" :provider :grover}}}
+       :models {:local {:model "test-model" :provider :anthropic}}
+       :providers {:anthropic {}}}
+      """
+    And the isaac file "config/crew/engineer/_.edn" exists with:
+      """
+      {:model :local :system-prompt {:watched "Tied" :logbook "Record" :background-commands "Wait"}}
       """
     When isaac is run with "config validate"
     Then the exit code is 0
