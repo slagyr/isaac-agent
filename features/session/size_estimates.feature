@@ -60,13 +60,15 @@ Feature: Size estimates learn from the provider's own counts
       """
       Cordelia's manifest: flour, salt, coffee, water casks, starcore spares, skybeam lenses, and longwave tubes.
       Cordelia's manifest: flour, salt, coffee, water casks, starcore spares, skybeam lenses, and longwave tubes.
+      Cordelia's manifest: flour, salt, coffee, water casks, starcore spares, skybeam lenses, and longwave tubes.
+      Cordelia's manifest: flour, salt, coffee, water casks, starcore spares, skybeam lenses, and longwave tubes.
       """
     And the following sessions exist:
       | name   |
       | purser |
     And the following model responses are queued:
       | type      | tool_call | arguments                                                 | content | model      | usage.input_tokens | usage.output_tokens |
-      | tool_call | fs__read  | {"file_path":"/target/test-state/crew/main/manifest.txt"} |         | test-model | 720                | 20                  |
+      | tool_call | fs__read  | {"file_path":"/target/test-state/crew/main/manifest.txt"} |         | test-model | 650                | 20                  |
       | text      |           |                                                           | folded  | test-model |                    |                     |
       | text      |           |                                                           | done    | test-model | 150                |                     |
     When the user sends "check the manifest" on session "purser"
