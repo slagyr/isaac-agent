@@ -958,7 +958,8 @@
   {:fn isaac.agent.config.checks/check-crew-model-aliases},
   :manifest-refs {:fn isaac.agent.config.checks/check-manifest-refs},
   :resource-pools {:fn isaac.agent.config.checks/check-resource-pools}
-  :system-section-names {:fn isaac.agent.config.checks/check-system-sections}
+  :system-section-names {:fn isaac.agent.config.checks/check-system-sections
+                         :validate-warnings isaac.agent.config.checks/prompt-suggestions}
   :resolved-providers
   {:fn isaac.agent.config.checks/check-resolved-providers}
   :tool-allow-tokens

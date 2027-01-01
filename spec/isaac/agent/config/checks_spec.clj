@@ -2,6 +2,7 @@
   (:require
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.agent.config.checks :as sut]
+    [isaac.agent.spelling :as spelling]
     [isaac.foundation.config.loader :as loader]
     [isaac.foundation.config.root :as root]
     [isaac.foundation.fs :as fs]
@@ -11,6 +12,33 @@
     [speclj.core :refer [describe context it should should= should-throw]]))
 
 (describe "config checks"
+  (it "suggests module and inherited names, excludes peers and stays quiet on exact names"
+    (let [config {:module-index {:lamp {:manifest {:isaac.agent/system-sections {:lamp/beacon {}}}}}
+                  :defaults {:crew {:system-prompt {:becon "x" :briefing "x"}}}
+                  :crew {"pilot" {:system-prompt {:briefng "x" :beacon "x" :watcher "x"}}
+                         "engineer" {:system-prompt {:watches "x"}}}}
+          warnings (sut/prompt-suggestions {:config config})]
+      (should= ["defaults.crew.system-prompt.becon" "crew.pilot.system-prompt.briefng"]
+               (mapv :key warnings))
+      (should= ["beacon" "briefing"] (mapv :suggestion warnings))
+      (should= [] (:warnings (sut/check-system-sections {:config config})))))
+
+  (it "clears suggestions on correction or removal, leaving ordinary reads comparison-free"
+    (let [mem (fs/mem-fs)
+          path "/ship/config/defaults/crew/system-prompt/background-comands.md"
+          load! #(loader/load-config-result {:root "/ship" :fs mem})]
+      (fs/mkdirs mem (fs/parent path))
+      (fs/spit mem "/ship/config/isaac.edn" "{}")
+      (fs/spit mem path "Test")
+      (with-redefs [spelling/levenshtein (fn [& _] (throw (Exception. "unexpected spelling check")))]
+        (should (empty? (filter :suggestion (:warnings (load!))))))
+      (should= ["background-commands"] (mapv :suggestion (sut/prompt-suggestions (load!))))
+      (fs/move mem path "/ship/config/defaults/crew/system-prompt/background-commands.md")
+      (should= [] (sut/prompt-suggestions (load!)))
+      (fs/spit mem path "Other")
+      (should= 1 (count (sut/prompt-suggestions (load!))))
+      (fs/delete mem path)
+      (should= [] (sut/prompt-suggestions (load!)))))
   (it "checks section text and protects runtime framing at both configuration levels"
     (let [cfg {:defaults {:crew {:system-prompt {:tips 42 :briefing "OK"}}}
                :crew {"pilot" {:system-prompt {:injection-guard "replace" :notes "OK"}}}}

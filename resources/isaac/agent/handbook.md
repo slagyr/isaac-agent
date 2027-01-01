@@ -107,6 +107,18 @@ Likewise, move `defaults.edn` to `defaults/_.edn` when splitting it out.
 Keep each setting in one place. Compact crew files still work for members
 who only need shared sections.
 
+Run `isaac config validate` to check for likely spelling mistakes in section
+names. For example, `background-comands.md` suggests `background-commands`.
+Both names remain valid. Validation checks shared sections against installed
+guidance and crew sections against that guidance plus inherited names.
+It skips exact names, ties and names shorter than five characters. It allows
+one edit for names of five to eleven characters and two for longer names.
+
+Each explicit validation repeats the advice until the file is corrected
+or removed. Structured output includes the configuration path and suggestion.
+A warning alone leaves the exit code at zero. Loading, reloading, inspecting
+and running a turn skip the spelling check.
+
 ### Inspect a crew's system prompt
 
 ```sh

@@ -26,6 +26,10 @@
     {:id id :order (or order 500) :factory factory :module module
      :origin {:kind :module :module module}}))
 
+(defn customizable-names [module-index]
+  (into (set (map name prompt-system/guidance-ids))
+        (map (comp name :id)) (module-entries module-index)))
+
 (defn- entries [module-index]
   (concat (for [[id order f] (builtins)]
             {:id id :order order :factory f :module :isaac.agent :origin {:kind :workspace}})

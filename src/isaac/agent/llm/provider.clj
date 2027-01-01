@@ -6,24 +6,9 @@
   (:require
     [clojure.string :as str]
     [isaac.agent.llm.api.protocol :as api]
+    [isaac.agent.spelling :refer [levenshtein]]
     [isaac.agent.llm.providers :as providers]
     [isaac.foundation.module.loader :as module-loader]))
-
-(defn- levenshtein [^String s ^String t]
-  (let [m (.length s) n (.length t)]
-    (if (zero? m)
-      n
-      (loop [prev (vec (range (inc n))) i 0]
-        (if (= i m)
-          (peek prev)
-          (recur (reduce (fn [row j]
-                           (conj row (min (inc (peek row))
-                                          (inc (nth prev (inc j)))
-                                          (+ (nth prev j)
-                                             (if (= (.charAt s i) (.charAt t j)) 0 1)))))
-                         [(inc i)]
-                         (range n))
-                 (inc i)))))))
 
 (defn- did-you-mean [name pool]
   (->> pool

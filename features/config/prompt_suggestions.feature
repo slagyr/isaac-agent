@@ -12,7 +12,6 @@ Feature: Explicit validation suggests likely prompt section names
       {:model :local}
       """
 
-  @wip
   Scenario: Each explicit check warns without changing either section
     Given the isaac file "config/crew/engineer/system-prompt/background-comands.md" exists with:
       """
@@ -30,7 +29,6 @@ Feature: Explicit validation suggests likely prompt section names
     Then the exit code is 0
     And the stderr does not contain "Did you mean"
 
-  @wip
   Scenario: A crew misspells an inherited section while a default misspells built-in guidance
     Given the isaac file "config/defaults/crew/system-prompt/briefing.md" exists with:
       """
@@ -50,7 +48,6 @@ Feature: Explicit validation suggests likely prompt section names
     And the stderr contains "crew.engineer.system-prompt.briefng"
     And the stderr contains "briefing"
 
-  @wip
   Scenario: Exact overrides, a tie and an unrelated custom section are quiet
     Given the isaac file "config/isaac.edn" exists with:
       """

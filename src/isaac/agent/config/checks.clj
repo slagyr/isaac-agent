@@ -5,7 +5,6 @@
     [c3kit.apron.schema :as cs]
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.agent.config.defaults :as defaults]
-    [isaac.foundation.config.berths :as berths]
     [isaac.foundation.config.schema-base :as schema-base]
     [isaac.foundation.config.schema-compose :as schema-compose]
     [isaac.foundation.config.root :as root]
@@ -13,6 +12,7 @@
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
     [isaac.agent.resource-pool :as pool]
+    [isaac.agent.spelling :as spelling]
     [isaac.agent.system-sections :as system-sections]
     [isaac.agent.tool.fs-bounds :as fs-bounds]
     [isaac.agent.tool.names :as names]))
@@ -85,6 +85,32 @@
             :when problem]
         {:key (str prefix ".system-prompt." (if (keyword? id) (subs (str id) 1) id))
          :value problem}))))
+
+(defn- section-names [settings]
+  (let [entries (:system-prompt settings)]
+    (when (map? entries)
+      (for [[id text] entries
+            :when (and (simple-keyword? id) (string? text) (not (system-sections/protected-ids id)))]
+        (name id)))))
+
+(defn- suggest-sections [prefix candidates known]
+  (for [candidate (sort candidates)
+        :let [suggestion (spelling/suggest candidate known)]
+        :when suggestion]
+    {:key (str prefix ".system-prompt." candidate)
+     :suggestion suggestion
+     :value (str "Did you mean \"" suggestion "\"? Both names are valid sections.")}))
+
+(defn prompt-suggestions
+  "Advisory only. Foundation calls this exclusively from config validate."
+  [{:keys [config]}]
+  (let [registered (system-sections/customizable-names (:module-index config))
+        defaults (section-names (get-in config [:defaults :crew]))
+        inherited (into registered defaults)]
+    (into (vec (suggest-sections "defaults.crew" defaults registered))
+          (mapcat (fn [[id settings]]
+                    (suggest-sections (str "crew." (name id)) (section-names settings) inherited)))
+          (sort-by (comp str key) (when (map? (:crew config)) (:crew config))))))
 
 (defn check-system-sections [{:keys [module-index config]}]
   {:errors (vec (concat (system-sections/name-errors module-index)
