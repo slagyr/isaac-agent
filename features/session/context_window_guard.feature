@@ -166,6 +166,76 @@ Feature: Context-window guard when compaction cannot save the turn
       | key          | value              |
       | block.reason | :compaction-failed |
 
+  @wip
+  Scenario: a blocked session tries again with a later message, and recovers
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | context-window | 200        |
+    And the following sessions exist:
+      | name | last-input-tokens | block.reason       | block.at             | compaction.consecutive-failures | compaction.head |
+      | keel | 165               | :compaction-failed | 2026-01-01T00:00:00Z | 3                               | 0.1             |
+    And session "keel" has transcript:
+      | type    | message.role | message.content                                                              |
+      | message | user         | Please summarize the work we did on the logging subsystem and the tool loop   |
+      | message | assistant    | We discussed logging output sinks, the compaction trigger, and tool dispatch  |
+    And the following model responses are queued:
+      | type | content               | model      |
+      | text | Summary of prior chat | test-model |
+      | text | here is my answer     | test-model |
+    When the user sends "go" on session "keel"
+    Then session "keel" has transcript matching:
+      | type       | message.role | message.content   | summary               |
+      | compaction |              |                   | Summary of prior chat |
+      | message    | assistant    | here is my answer |                       |
+    And session "keel" matches:
+      | key                             | value |
+      | block.reason                    |       |
+      | compaction.consecutive-failures | 0     |
+
+  @wip
+  Scenario: a blocked session whose retry fails stays blocked
+    Given the following sessions exist:
+      | name | last-input-tokens | block.reason       | block.at             | compaction.consecutive-failures |
+      | keel | 85                | :compaction-failed | 2026-01-01T00:00:00Z | 3                               |
+    And session "keel" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | earlier prompt  |
+      | message | assistant    | earlier reply   |
+    And the following model responses are queued:
+      | type  | content                 | model      |
+      | error | context length exceeded | test-model |
+      | text  | should not be hit       | test-model |
+    When the user sends "go" on session "keel"
+    Then the turn result is unavailable with retry-after-ms 300000 and reason blocked
+    And session "keel" matches:
+      | key                             | value              |
+      | block.reason                    | :compaction-failed |
+      | compaction.consecutive-failures | 4                  |
+
+  @wip
+  Scenario: a blocked session that now fits its model just answers
+    Given the isaac EDN file "config/models/local.edn" exists with:
+      | path           | value      |
+      | context-window | 100000     |
+    And the following sessions exist:
+      | name | last-input-tokens | block.reason       | block.at             | compaction.consecutive-failures |
+      | keel | 85                | :compaction-failed | 2026-01-01T00:00:00Z | 3                               |
+    And session "keel" has transcript:
+      | type    | message.role | message.content |
+      | message | user         | earlier prompt  |
+      | message | assistant    | earlier reply   |
+    And the following model responses are queued:
+      | type | content           | model      |
+      | text | here is my answer | test-model |
+    When the user sends "go" on session "keel"
+    Then session "keel" has transcript matching:
+      | type    | message.role | message.content   |
+      | message | assistant    | here is my answer |
+    And session "keel" matches:
+      | key                             | value |
+      | block.reason                    |       |
+      | compaction.consecutive-failures | 0     |
+
   Scenario: Unset block accepts the next needing turn
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
