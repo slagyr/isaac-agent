@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A compaction chunk the model refuses as too long is halved until it fits, so an estimate that reads low no longer leaves a long session unable to compact.
 - `isaac sessions unblock <id>` clears a compaction block and the failures behind it, so the session has its whole budget of attempts again (isaac-sqno).
 - A request can choose for itself what it does on a busy session: `:mid-turn-input` on a dispatched request comes before the crew's setting, and `turn.queue/join-waiting!` lets everything waiting on a session join its running turn.
 - A person's message that arrives during a turn is labelled as something that can add to the task, change it or stop it, and the newest message wins. A loop driver gets `:mid-turn` hooks, so a provider that runs its own tool loop can take waiting messages too (isaac-yghz).

@@ -574,20 +574,45 @@
                                tool-defs model-cfg compaction-cfg)
               {:message {:content (first summaries)}})))))))
 
+(defn- too-long? [response] (= :context-overflow (response-error response)))
+
+(defn- summarize-until-it-fits
+  "Summarizes a chunk, halving it for as long as the model says it is too long.
+   Chunks are cut by an estimate, which can be well under what the model counts."
+  [summarize merge-summaries messages model key-str]
+  (let [response (summarize messages)]
+    (if-not (and (too-long? response) (> (count messages) 1))
+      response
+      (do
+        (log/info :session/compaction-chunk-retry
+                  :session key-str
+                  :model model
+                  :reason :context-overflow
+                  :messages (count messages))
+        (loop [remaining (split-messages-in-half messages)
+               summaries []]
+          (if-let [half (first remaining)]
+            (let [response (summarize-until-it-fits summarize merge-summaries half model key-str)]
+              (if (response-error response)
+                response
+                (recur (rest remaining) (conj summaries (response-content response)))))
+            (merge-summaries summaries)))))))
+
 (defn- chunked-response [ctx key-str chat-fn model api chunks tool-defs model-cfg compaction-cfg]
-  (let [tool-fn (partial (compaction-tool-fn key-str) ctx)]
+  (let [tool-fn   (partial (compaction-tool-fn key-str) ctx)
+        summarize #(summarize-with-half-retry chat-fn tool-fn model api % tool-defs model-cfg compaction-cfg key-str)
+        ;; Summaries are short. One that is refused as too long is a failure, not something to halve again.
+        merge-summaries (fn [summaries] (summarize (mapv (fn [summary] {:role "user" :content summary}) summaries)))]
     (log/info :session/compaction-chunked :session key-str :model model :chunks (count chunks))
     (loop [remaining chunks
            summaries  []]
       (if-let [chunk (first remaining)]
-        (let [response (summarize-with-half-retry chat-fn tool-fn model api chunk tool-defs model-cfg compaction-cfg key-str)]
+        (let [response (summarize-until-it-fits summarize merge-summaries chunk model key-str)]
           (if (response-error response)
             response
             (recur (rest remaining) (conj summaries (response-content response)))))
         (if (> (count summaries) 1)
-          (summarize-with-half-retry chat-fn tool-fn model api
-                                     (mapv (fn [summary] {:role "user" :content summary}) summaries)
-                                     tool-defs model-cfg compaction-cfg key-str)
+          (merge-summaries summaries)
           {:message {:content (first summaries)}})))))
 
 (defn compact!

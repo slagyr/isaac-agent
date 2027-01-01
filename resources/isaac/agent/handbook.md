@@ -806,6 +806,9 @@ not-yet-compacted transcript until the summary splices in. `compaction
 provider, crew, or model config — the usual layering applies (see
 Providers, models, and effort).
 
+A history larger than the model's window is summarized in chunks, and a
+chunk the model still calls too long is halved until it fits.
+
 If compaction itself keeps failing (the provider rejects even the
 summarization request), Isaac doesn't retry forever: after three
 consecutive failures the session is marked blocked and further turns are

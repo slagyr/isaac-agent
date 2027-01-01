@@ -1,6 +1,7 @@
 (ns isaac.agent.session.compaction-spec
   (:require
     [clojure.set :as set]
+    [clojure.string :as str]
     [clojure.java.io :as io]
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.provider :as llm-provider]
@@ -1163,6 +1164,29 @@
             (let [retry (first (filter #(= :session/compaction-chunk-retry (:event %)) @log/captured-logs))]
               (should-not-be-nil retry)
               (should= 1 (:attempt retry)))))))
+
+    (it "halves a chunk until it fits a model that counts more tokens than the estimate"
+      (let [key-str   "isaac:main:cli:chat:dense"
+            _session  (storage/create-session! test-root key-str)
+            _         (dotimes [n 160]
+                        (storage/append-message! test-root key-str {:role (if (even? n) "user" "assistant")
+                                                                     :content (str "entry-" n "! " (apply str (repeat 40 "salt ")))}))
+            accepted  (atom [])
+            size      (fn [request] (reduce + (map #(count (str (:content %))) (:messages request))))
+            ;; Three times as many tokens as chars/4 makes of it.
+            mock-chat (fn [request _tool-fn]
+                        (if (> (/ (* 3 (size request)) 4) 4000)
+                          {:error :context-overflow :message "too long"}
+                          (do (swap! accepted conj request) {:content (str "Summary " (count @accepted))})))]
+        (with-redefs [session-ctx/resolve-behavior
+                      (fn [_key _opts]
+                        {:compaction {:async? false :strategy :rubberband :head 0.1 :threshold 0.8 :effort 2}
+                         :model-cfg  {}})]
+          (let [result (sut/compact! key-str {:model "test-model" :soul "You are helpful."
+                                              :context-window 4000 :chat-fn mock-chat})
+                seen   (str (mapv :messages @accepted))]
+            (should= "compaction" (:type result))
+            (should (every? #(str/includes? seen (str "entry-" % "!")) (range 100)))))))
 
     (it "does not retry a second stream-stalled drop on the halved chunks"
       (let [key-str   "isaac:main:cli:chat:stall-twice"

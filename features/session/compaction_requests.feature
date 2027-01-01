@@ -162,7 +162,6 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
       | type       | summary                   |
       | compaction | Merged log of three weeks |
 
-  @wip
   Scenario: a chunk the model says is too long is cut in half and the history is still compacted
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
@@ -201,7 +200,6 @@ Feature: Compaction request shaping — low effort, sized to the window, and one
       | type       | summary                   |
       | compaction | Merged log of three weeks |
 
-  @wip
   Scenario: a chunk that is too long even as a single message counts as one failure
     Given the isaac EDN file "config/models/local.edn" exists with:
       | path           | value      |
