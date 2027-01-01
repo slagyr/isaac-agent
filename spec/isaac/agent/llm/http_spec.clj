@@ -13,7 +13,7 @@
      [isaac.agent.llm.http :as sut]
      [speclj.core :refer :all])
   (:import (java.io ByteArrayInputStream)
-           (java.net ConnectException SocketException)))
+           (java.net ConnectException InetAddress ServerSocket SocketException)))
 
 (defn- mock-response [status body]
   {:status status :body (json/generate-string body)})
@@ -210,6 +210,49 @@
                      (fn [data acc] (+ acc (:n data)))
                      0)]
         (should= 3 result))))
+
+  (describe "a streamed reply"
+
+    ;; From Java 26 on, an HttpRequest timeout runs until the whole body is
+    ;; read, not just until the reply starts, so a request that carries one cuts
+    ;; off any longer reply. Older Java hides that; hence the check on options.
+    (it "puts no whole-request timeout on an SSE or NDJSON stream"
+      (let [requests (atom [])]
+        (with-redefs [http/post (fn [_ opts]
+                                  (swap! requests conj opts)
+                                  (mock-stream-response 200 ["data: {\"text\":\"A\"}"]))]
+          (sut/post-sse! "http://test" {} {} identity (fn [_ a] a) nil {:timeout 5000}))
+        (with-redefs [http/post (fn [_ opts]
+                                  (swap! requests conj opts)
+                                  (mock-stream-response 200 ["{\"done\":true}"]))]
+          (sut/post-ndjson-stream! "http://test" {} {} identity {:timeout 5000}))
+        (should= 2 (count @requests))
+        (should= [false false] (mapv #(contains? % :timeout) @requests))))
+
+    (it "is read to its end when it lasts longer than the timeout"
+      (with-open [server (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
+        (future
+          (with-open [socket (.accept server)]
+            (.read (.getInputStream socket) (byte-array 4096))
+            (let [out   (.getOutputStream socket)
+                  send! (fn [s] (.write out (.getBytes s)) (.flush out))]
+              (send! "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+              (dotimes [_ 6]
+                (send! "data: {\"text\":\"A\"}\n\n")
+                (Thread/sleep 100)))))
+        (should= "AAAAAA"
+                 (sut/post-sse! (str "http://127.0.0.1:" (.getLocalPort server) "/") {} {} identity
+                                (fn [data acc] (str acc (:text data))) "" {:timeout 300}))))
+
+    (it "is given up as stalled when it has not started by the timeout"
+      (let [post-release (promise)]
+        (with-redefs [http/post (fn [_ _] (deref post-release 2000 nil) {:status 200 :body nil})]
+          (log/capture-logs
+            (let [t0     (System/currentTimeMillis)
+                  result (sut/post-sse! "http://test" {} {} identity (fn [_ a] a) nil {:timeout 150})]
+              (deliver post-release true)
+              (should= :stream-stalled (:error result))
+              (should (< (- (System/currentTimeMillis) t0) 1500))))))))
 
   (describe "post-sse!"
 

@@ -57,8 +57,18 @@
    :elapsed-ms     elapsed-ms
    :bytes-received bytes-received})
 
+(defn- silence-limit-ms
+  "How long a request may be silent. Until a stream starts, its request timeout
+   counts too. That timeout is not handed to the HTTP client: from Java 26 on
+   the client counts it until the whole body is read, and cuts off any longer
+   reply."
+  [{:keys [idle-timeout-ms start-timeout-ms started?]}]
+  (if (and idle-timeout-ms start-timeout-ms (not (some-> started? deref)))
+    (min idle-timeout-ms start-timeout-ms)
+    idle-timeout-ms))
+
 (defn- idle-stalled? [activity]
-  (when-let [idle-ms (:idle-timeout-ms activity)]
+  (when-let [idle-ms (silence-limit-ms activity)]
     (let [last-ms (or (some-> (:last-activity-ms activity) deref)
                       (:started-ms activity)
                       (now-ms))]
@@ -246,11 +256,14 @@
           bytes-received   (atom 0)
           close!*          (atom nil)
           stalled?         (atom false)
+          started?         (atom false)
           idle-ms          (resolve-idle-timeout-ms opts default-stream-idle-timeout-ms)
           activity         {:idle-timeout-ms  idle-ms
                             :last-activity-ms last-activity-ms
                             :bytes-received   bytes-received
                             :started-ms       (now-ms)
+                            :start-timeout-ms timeout
+                            :started?         started?
                             :retry-after-ms   (or retry-after-ms idle-ms)
                             :stalled?         stalled?
                             :close!           #(when-let [c @close!*] (c))}
@@ -263,9 +276,9 @@
                            (log-http-request! url headers body {:session-key session-key :simulate-provider simulate-provider :timeout timeout} true)
                            (let [resp (http/post url {:body    (json/generate-string body)
                                                       :headers headers
-                                                      :timeout timeout
                                                       :as      :stream
                                                       :throw   false})]
+                             (reset! started? true)
                              (if (>= (:status resp) 400)
                                (let [result {:error    (if (= 401 (:status resp)) :auth-failed :api-error)
                                              :status   (:status resp)
@@ -333,11 +346,14 @@
           bytes-received   (atom 0)
           close!*          (atom nil)
           stalled?         (atom false)
+          started?         (atom false)
           idle-ms          (resolve-idle-timeout-ms opts default-stream-idle-timeout-ms)
           activity         {:idle-timeout-ms  idle-ms
                             :last-activity-ms last-activity-ms
                             :bytes-received   bytes-received
                             :started-ms       (now-ms)
+                            :start-timeout-ms timeout
+                            :started?         started?
                             :retry-after-ms   (or retry-after-ms idle-ms)
                             :stalled?         stalled?
                             :close!           #(when-let [c @close!*] (c))}
@@ -349,9 +365,9 @@
                         #(try
                            (let [resp (http/post url {:body    (json/generate-string body)
                                                       :headers headers
-                                                      :timeout timeout
                                                       :as      :stream
                                                       :throw   false})]
+                             (reset! started? true)
                              (if (>= (:status resp) 400)
                                {:error    (if (= 401 (:status resp)) :auth-failed :api-error)
                                 :status   (:status resp)
