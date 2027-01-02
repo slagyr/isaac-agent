@@ -398,7 +398,7 @@ Feature: Context Compaction Logging
       | 3      | assistant    |                    | The fridge has a lemon. |
 
   Scenario: Crew compaction config with unknown :strategy is rejected
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:crew {:main {:compaction {:strategy :rainbow :threshold 100000}}}}

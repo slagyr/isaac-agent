@@ -32,6 +32,28 @@ Feature: Ollama API surface
       | key                  | value |
       | body.options.num_ctx | 32768 |
 
+  Scenario: a model that can't think is asked again without it, and answers
+    Given the isaac EDN file "config/models/qwen3.edn" exists with:
+      | path           | value         |
+      | model          | tin-parrot    |
+      | provider       | grover:ollama |
+      | context-window | 32768         |
+    And the following model responses are queued:
+      | model      | type       | status | message                                | content |
+      | tin-parrot | http-error | 400    | "tin-parrot" does not support thinking |         |
+      | tin-parrot | text       |        |                                        | Squawk. |
+      | tin-parrot | text       |        |                                        | Again.  |
+    When the user sends "hi" on session "qwen-house"
+    Then session "qwen-house" has transcript matching:
+      | #index | type    | message.role | message.content |
+      | -1     | message | assistant    | Squawk.         |
+    And outbound HTTP request 1 matches:
+      | key        | value |
+      | body.think | true  |
+    And outbound HTTP request 2 has no body.think
+    When the user sends "hi again" on session "qwen-house"
+    Then outbound HTTP request 3 has no body.think
+
   Scenario: Bool mode — effort 0 sends think:false
     Given the isaac EDN file "config/crew/qwerty.edn" exists with:
       | path   | value           |

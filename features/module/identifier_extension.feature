@@ -39,11 +39,12 @@ Feature: Identifier extension — a module names the party behind a handle
       | from.authenticated | true         |
     And isaac is run with "turns show tide-9"
     Then the stdout matches:
+      | pattern                  |
       | from.kind: contact       |
-      | from.id: cordelia        |
+      | (?m)from.id: cordelia$ |
       | from.authenticated: true |
       | for.kind: contact        |
-      | for.id: cordelia         |
+      | (?m)for.id: cordelia$ |
     And the stdout does not contain "cordelia-7"
 
   Scenario: a handle no identifier knows is stored as it arrived
@@ -57,6 +58,7 @@ Feature: Identifier extension — a module names the party behind a handle
       | from.id   | stranger-1   |
     And isaac is run with "turns show tide-9"
     Then the stdout matches:
+      | pattern             |
       | from.kind: handle   |
       | from.id: stranger-1 |
 
@@ -72,8 +74,9 @@ Feature: Identifier extension — a module names the party behind a handle
       | from.authenticated | false        |
     And isaac is run with "turns show tide-9"
     Then the stdout matches:
+      | pattern                   |
       | from.kind: contact        |
-      | from.id: cordelia         |
+      | (?m)from.id: cordelia$ |
       | from.authenticated: false |
 
   Scenario: an identifier that throws is skipped and the turn is stored with the raw handle
@@ -91,6 +94,7 @@ Feature: Identifier extension — a module names the party behind a handle
       | from.id   | cordelia-7   |
     And isaac is run with "turns show tide-9"
     Then the stdout matches:
+      | pattern             |
       | from.kind: handle   |
       | from.id: cordelia-7 |
     And the log has entries matching:

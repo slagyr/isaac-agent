@@ -176,7 +176,7 @@ Feature: Global and crew tool allow/deny cascade
       | exec__run |
 
   Scenario: Config validate rejects [:all] — :all is the list, not a list item
-    Given an empty Isaac root at "/tmp/isaac-allow-all-vec"
+    Given an empty Isaac root at "target/isaac-allow-all-vec"
     And the isaac file "isaac.edn" exists with:
       """
       {:defaults {:crew {:tools {:allow [:all]}}}}

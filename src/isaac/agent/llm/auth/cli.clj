@@ -26,6 +26,18 @@
 (defn- oauth-provider? [provider-name]
   (contains? #{"chatgpt" "grok"} provider-name))
 
+(defn- configured-oauth-provider
+  "The provider as configured, when it logs in with a device code."
+  [provider-name]
+  (let [cfg      (load-auth-config "auth cli: login")
+        provider (or (get-in cfg [:providers provider-name])
+                     (get-in cfg [:providers (keyword provider-name)]))
+        provider (when provider
+                   (or ((requiring-resolve 'isaac.agent.config.resolve/resolve-provider) cfg provider-name)
+                       provider))]
+    (when (= "oauth-device" (:auth provider))
+      provider)))
+
 (defn- login-api-key [provider-name]
   (binding [*in* (host/in)]
     (print (str "Enter API key for " provider-name ": "))
@@ -55,66 +67,65 @@
                            (get-in resp [:body :error_description]))]
            (str ": " b)))))
 
-(defn- login-device-code [provider-name]
-  (let [descriptor (device-code/provider-descriptor! provider-name)]
-    (println "Requesting device code...")
-    (let [user-code-resp (device-code/request-user-code! descriptor)]
-      (if (:error user-code-resp)
-        (do
-          (println (str "Error: Failed to request device code: "
-                        (format-device-code-error user-code-resp)))
-          1)
-        (let [user-code    (:user_code user-code-resp)
-              device-id    (or (:device_auth_id user-code-resp)
-                               (:device_code user-code-resp))
-              raw-interval (:interval user-code-resp)
-              interval     (if (string? raw-interval) (parse-long raw-interval) (or raw-interval 5))]
-          (println)
-          (println "Follow these steps to sign in:")
-          (println)
-          (println "  1. Open this link in your browser:")
-          (println (str "     " (device-code/verification-url descriptor)))
-          (println)
-          (println "  2. Enter this one-time code (expires in 15 minutes)")
-          (println (str "     " user-code))
-          (println)
-          (println "Waiting for authorization...")
-          (let [auth-resp (device-code/poll-for-auth! descriptor device-id user-code (* interval 1000))]
-            (cond
-              (:error auth-resp)
-              (do
-                (println (str "Error: Authorization failed: "
-                              (format-device-code-error auth-resp)))
-                1)
+(defn- login-device-code [provider-name descriptor]
+  (println "Requesting device code...")
+  (let [user-code-resp (device-code/request-user-code! descriptor)]
+    (if (:error user-code-resp)
+      (do
+        (println (str "Error: Failed to request device code: "
+                      (format-device-code-error user-code-resp)))
+        1)
+      (let [user-code    (:user_code user-code-resp)
+            device-id    (or (:device_auth_id user-code-resp)
+                             (:device_code user-code-resp))
+            raw-interval (:interval user-code-resp)
+            interval     (if (string? raw-interval) (parse-long raw-interval) (or raw-interval 5))]
+        (println)
+        (println "Follow these steps to sign in:")
+        (println)
+        (println "  1. Open this link in your browser:")
+        (println (str "     " (device-code/verification-url descriptor)))
+        (println)
+        (println "  2. Enter this one-time code (expires in 15 minutes)")
+        (println (str "     " user-code))
+        (println)
+        (println "Waiting for authorization...")
+        (let [auth-resp (device-code/poll-for-auth! descriptor device-id user-code (* interval 1000))]
+          (cond
+            (:error auth-resp)
+            (do
+              (println (str "Error: Authorization failed: "
+                            (format-device-code-error auth-resp)))
+              1)
 
-              :else
-              (let [tokens (if (= :oidc-device-code (:flow descriptor))
-                             auth-resp
-                             (device-code/exchange-tokens! descriptor
-                                                           (:authorization_code auth-resp)
-                                                           (:code_verifier auth-resp)))]
-                (cond
-                  (:error tokens)
-                  (do
-                    (println (str "Error: "
-                                  (if (= :oidc-device-code (:flow descriptor))
-                                      "Authorization succeeded but no access_token in response"
-                                      (str "Token exchange failed: " (:error tokens)
-                                           (when (:body tokens) (str " - " (:body tokens)))))))
-                    1)
+            :else
+            (let [tokens (if (= :oidc-device-code (:flow descriptor))
+                           auth-resp
+                           (device-code/exchange-tokens! descriptor
+                                                         (:authorization_code auth-resp)
+                                                         (:code_verifier auth-resp)))]
+              (cond
+                (:error tokens)
+                (do
+                  (println (str "Error: "
+                                (if (= :oidc-device-code (:flow descriptor))
+                                    "Authorization succeeded but no access_token in response"
+                                    (str "Token exchange failed: " (:error tokens)
+                                         (when (:body tokens) (str " - " (:body tokens)))))))
+                  1)
 
-                  (not (:access_token tokens))
-                  (do
-                    (println "Error: Authorization succeeded but no access_token in response")
-                    1)
+                (not (:access_token tokens))
+                (do
+                  (println "Error: Authorization succeeded but no access_token in response")
+                  1)
 
-                  :else
-                  (do
-                    (auth-store/save-tokens! (auth-dir) provider-name tokens (fs/instance))
-                    (println)
-                    (println "Authentication successful!")
-                    (println (str "Tokens saved for " provider-name))
-                    0))))))))))
+                :else
+                (do
+                  (auth-store/save-tokens! (auth-dir) provider-name tokens (fs/instance))
+                  (println)
+                  (println "Authentication successful!")
+                  (println (str "Tokens saved for " provider-name))
+                  0)))))))))
 
 (defn- login [{:keys [provider api-key]}]
   (cond
@@ -128,12 +139,17 @@
         (println "  --api-key          Use API key authentication (prompts for key)")
         1)
 
-    (not (contains? (known-providers) provider))
-    (do (println (str "Unknown provider: " provider))
-        1)
-
     (oauth-provider? provider)
-    (login-device-code provider)
+    (login-device-code provider (device-code/provider-descriptor! provider))
+
+    (not (contains? (known-providers) provider))
+    (if-let [configured (configured-oauth-provider provider)]
+      (if-let [descriptor (device-code/configured-descriptor provider configured)]
+        (login-device-code provider descriptor)
+        (do (println (device-code/missing-descriptor-message provider))
+            1))
+      (do (println (str "Unknown provider: " provider))
+          1))
 
     api-key
     (login-api-key provider)

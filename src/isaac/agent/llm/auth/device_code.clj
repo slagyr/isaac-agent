@@ -178,6 +178,33 @@
       (throw (ex-info (str "Unknown oauth provider descriptor: " provider)
                       {:provider provider}))))
 
+(defn- host-in? [url domains]
+  (let [host (some-> url (str/replace #"^[a-z]+://" "") (str/replace #"[:/].*$" "") str/lower-case)]
+    (boolean (some #(or (= host %) (str/ends-with? (str host) (str "." %))) domains))))
+
+(defn provider-family
+  "The built-in login an oauth-device provider belongs to, whatever it is
+   called: by the host it talks to, or, with no :base-url, by its :api."
+  [{:keys [api base-url]}]
+  (cond
+    (host-in? base-url ["x.ai"])                     "grok"
+    (host-in? base-url ["openai.com" "chatgpt.com"]) "chatgpt"
+    (and (str/blank? base-url)
+         (contains? #{"responses" "chat-completions"} (some-> api name))) "chatgpt"))
+
+(defn configured-descriptor
+  "How to log in to and refresh tokens for a configured oauth-device provider:
+   its own :oauth, else the built-in login of its name, else of its family.
+   Nil when none applies (isaac-r61m)."
+  [provider-name config]
+  (or (:oauth config)
+      (some-> provider-name name template-oauth-descriptor)
+      (some-> (provider-family config) template-oauth-descriptor)))
+
+(defn missing-descriptor-message [provider-name]
+  (str "Provider " provider-name " uses :auth \"oauth-device\" but says nothing about how to log in. "
+       "Give it an :oauth descriptor, or :type chatgpt or grok."))
+
 (defn- device-code-url [descriptor]
   (join-url (:issuer descriptor) (:device-path descriptor)))
 

@@ -85,6 +85,23 @@
           (should= "at-new" (:access tokens))
           (should-not (auth-store/token-expired? tokens))))))
 
+  (it "refreshes a provider with no :oauth of its own through the family it belongs to"
+    (nexus/-with-nested-nexus {:fs @fs}
+      (auth-store/save-tokens! "/auth" "harbor-codex" {:access_token "at-old" :refresh_token "rt-ok" :expires_in -60} @fs)
+      (with-redefs [device-code/refresh-tokens! (fn [descriptor _]
+                                                  (should= "https://auth.openai.com" (:issuer descriptor))
+                                                  {:access_token "at-new" :expires_in 3600})]
+        (should= "at-new" (:access (sut/resolve-oauth-tokens "harbor-codex" {:auth "oauth-device" :api "responses" :auth-dir "/auth"}))))))
+
+  (it "holds the turn and names the provider when nothing says how to refresh"
+    (nexus/-with-nested-nexus {:fs @fs}
+      (auth-store/save-tokens! "/auth" "lighthouse" {:access_token "at-old" :refresh_token "rt-ok" :expires_in -60} @fs)
+      (let [result (sut/missing-auth-error "lighthouse" {:auth     "oauth-device" :api "responses" :auth-dir "/auth"
+                                                         :base-url "https://lighthouse.example"})]
+        (should= true (:unavailable? result))
+        (should= :auth (:reason result))
+        (should-contain "lighthouse" (:message result)))))
+
   (it "surfaces a non-429 refresh failure as unavailable with the default retry"
     (nexus/-with-nested-nexus {:fs @fs}
       (auth-store/save-tokens! "/auth" "chatgpt" {:access_token  "at-old"

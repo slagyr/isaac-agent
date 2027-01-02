@@ -1,5 +1,5 @@
 {:id :isaac.agent,
- :version "0.1.126",
+ :version "0.1.127",
  :builtin? true,
  :factory isaac.agent.module/create-module,
  :handbook "isaac/agent/handbook.md",
@@ -337,7 +337,7 @@
        [[:registered-in? :isaac.agent/provider-template]]},
       :auth
       {:type :string,
-       :description "Authentication mode (e.g. \"oauth-device\")"},
+       :description "Authentication mode (e.g. \"oauth-device\"). An oauth-device provider logs in as its :oauth says; without one, as chatgpt or grok when its name, :base-url or :api matches"},
       :base-url {:type :string, :description "API base URL"},
       :headers
       {:type :map,
@@ -975,6 +975,7 @@
   :crew-model-aliases
   {:fn isaac.agent.config.checks/check-crew-model-aliases},
   :manifest-refs {:fn isaac.agent.config.checks/check-manifest-refs},
+  :oauth-descriptors {:fn isaac.agent.config.checks/check-oauth-descriptors}
   :resource-pools {:fn isaac.agent.config.checks/check-resource-pools}
   :system-section-names {:fn isaac.agent.config.checks/check-system-sections
                          :validate-warnings isaac.agent.config.checks/prompt-suggestions}

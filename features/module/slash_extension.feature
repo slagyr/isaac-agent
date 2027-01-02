@@ -10,7 +10,7 @@ Feature: Slash command extension
   declaring a built-in's name overrides it with a warning.
 
   Scenario: A module-declared slash command is invokable
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules {:isaac.slash.echo {:local/root "modules/isaac.slash.echo"}}}
@@ -19,7 +19,7 @@ Feature: Slash command extension
     Then the reply contains "Hieronymus's emergency lettuce"
 
   Scenario: Slash module activation registers its commands
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:log     {:output :memory}
@@ -31,7 +31,7 @@ Feature: Slash command extension
       | :info | :berth/registration | :isaac.agent/slash-commands | echo  | isaac.slash.echo |
 
   Scenario: Module-declared slash commands appear alongside built-ins after activation
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules {:isaac.slash.echo {:local/root "modules/isaac.slash.echo"}}}

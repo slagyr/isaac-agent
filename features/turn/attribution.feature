@@ -36,6 +36,7 @@ Feature: Turn attribution — who started a turn, and on whose behalf
       | from.authenticated | true                      |
     And isaac is run with "turns show tide-9"
     Then the stdout matches:
+      | pattern                               |
       | from.kind: handle                     |
       | from.comm: logbook                    |
       | from.id: cordelia-7                   |
@@ -52,5 +53,6 @@ Feature: Turn attribution — who started a turn, and on whose behalf
       | queued: #"[a-z0-9]+":turn-id |
     When isaac is run with "turns show #turn-id"
     Then the stdout matches:
+      | pattern        |
       | from.kind: cli |
     And the stdout does not contain "for."

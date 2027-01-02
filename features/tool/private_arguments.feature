@@ -2,7 +2,8 @@ Feature: Tool argument privacy in execution logs
   A tool can keep its input out of the execution log while retaining diagnostics.
 
   Background:
-    Given config:
+    Given an Isaac root at "target/test-state"
+    And config:
       | key        | value  |
       | log.output | memory |
     And a logbook tool that opts out of argument logging

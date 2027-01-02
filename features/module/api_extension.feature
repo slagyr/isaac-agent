@@ -16,7 +16,7 @@ Feature: Api extension
   ollama, grover).
 
   Scenario: A module-shipped Api can serve a provider
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules   {:isaac.api.tin-can {:local/root "modules/isaac.api.tin-can"}}
@@ -29,7 +29,7 @@ Feature: Api extension
     Then the reply contains "tin-can heard: what is your purpose"
 
   Scenario: Module-shipped Api activation is logged
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:log       {:output :memory}
@@ -45,7 +45,7 @@ Feature: Api extension
       | :info | :module/activated | isaac.api.tin-can |
 
   Scenario: Provider validation fails when the api's module is not declared
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:tin-test {:api    "tin-can"
@@ -55,10 +55,10 @@ Feature: Api extension
     When the config is loaded
     Then the config has validation errors matching:
       | key                    | value                                                      |
-      | providers.tin-test.api | must be (a registered contribution to :isaac\.agent/llm-api)?(one of)? |
+      | providers.tin-test.api | must be one of |
 
   Scenario: Config validation fails for an unregistered api
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:bogus {:api    "carrier-pigeon"
@@ -69,4 +69,4 @@ Feature: Api extension
     When the config is loaded
     Then the config has validation errors matching:
       | key                 | value                                                      |
-      | providers.bogus.api | must be (a registered contribution to :isaac\.agent/llm-api)?(one of)? |
+      | providers.bogus.api | must be one of |

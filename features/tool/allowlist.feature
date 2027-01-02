@@ -120,7 +120,7 @@ Feature: Per-crew tool allowlist
       | read |
 
   Scenario: Unqualified allow token fails config validate
-    Given an empty Isaac root at "/tmp/isaac-allow-ns"
+    Given an empty Isaac root at "target/isaac-allow-ns"
     And the isaac file "isaac.edn" exists with:
       """
       {:crew {:main {:tools {:allow [:read]}}}}
@@ -184,7 +184,7 @@ Feature: Per-crew tool allowlist
       | message | toolResult   | true            |
 
   Scenario: Config validate accepts namespaced allow and a namespace glob
-    Given an empty Isaac root at "/tmp/isaac-allow-ok"
+    Given an empty Isaac root at "target/isaac-allow-ok"
     And the isaac file "isaac.edn" exists with:
       """
       {:crew {:main {:tools {:allow [:fs/read :fs/*]}}}}
@@ -195,7 +195,7 @@ Feature: Per-crew tool allowlist
       | crew.main.tools.allow | [:fs/read :fs/*] |
 
   Scenario: Config validate rejects unqualified tokens that are not :all
-    Given an empty Isaac root at "/tmp/isaac-allow-bare"
+    Given an empty Isaac root at "target/isaac-allow-bare"
     And the isaac file "isaac.edn" exists with:
       """
       {:crew {:main {:tools {:allow [:nope :linear]}}}}

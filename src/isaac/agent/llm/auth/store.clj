@@ -103,6 +103,11 @@
          (str/blank? (:refresh tokens))
          (refresh-failure provider-name)
 
+         (nil? descriptor)
+         (refresh-provider-wall provider-name
+                                {:error   :auth-failed
+                                 :message (device-code/missing-descriptor-message provider-name)})
+
          :else
          (let [response (device-code/refresh-tokens! descriptor (:refresh tokens))]
            (if (or (:error response) (not (:access_token response)))

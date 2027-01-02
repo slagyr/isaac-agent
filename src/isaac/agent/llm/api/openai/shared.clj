@@ -54,11 +54,15 @@
 (defn- oauth-descriptor [config]
   (some-> config :oauth device-code/provider-descriptor!))
 
+(defn- refresh-descriptor [provider-name config]
+  (or (oauth-descriptor config)
+      (device-code/configured-descriptor provider-name config)))
+
 (defn resolve-oauth-tokens [provider-name {:keys [auth] :as config}]
   (when (oauth-device-auth? auth)
     (when-let [root (oauth-auth-root config)]
       (let [fs*        (fs/instance)
-            descriptor (oauth-descriptor config)
+            descriptor (refresh-descriptor provider-name config)
             tokens     (auth-store/load-tokens root provider-name fs*)]
         (cond
           (nil? tokens) nil
@@ -78,7 +82,7 @@
              (oauth-auth-root config))
       (let [root         (oauth-auth-root config)
             fs*          (fs/instance)
-            descriptor   (oauth-descriptor config)
+            descriptor   (refresh-descriptor provider-name config)
             refresh-result (auth-store/refresh-oauth-tokens! root provider-name fs* descriptor {:force? true})]
         (if (:tokens refresh-result)
           (f)

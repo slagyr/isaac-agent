@@ -15,7 +15,7 @@ Feature: Provider extension
   All three are uniform sources for :type inheritance.
 
   Scenario: A user-declared provider is usable for a turn
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:xai {:api      "chat-completions"
@@ -34,7 +34,7 @@ Feature: Provider extension
       | body.model            | grok-2                               |
 
   Scenario: A provider inherits defaults from another via :type
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:corp-anthropic {:type     :anthropic
@@ -51,7 +51,7 @@ Feature: Provider extension
       | body.model        | claude-sonnet-4-6                           |
 
   Scenario: A module-declared provider is usable without any module code
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules   {:isaac.providers.kombucha {:local/root "modules/isaac.providers.kombucha"}}
@@ -67,7 +67,7 @@ Feature: Provider extension
       | body.model            | kombucha-large                                |
 
   Scenario: A user-defined provider can inherit from a module-declared provider
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules   {:isaac.providers.kombucha {:local/root "modules/isaac.providers.kombucha"}}
@@ -87,7 +87,7 @@ Feature: Provider extension
     # Phase 7 of brth (isaac-ho18) replaced :llm-api-exists? with
     # [:registered-in? :isaac.http/llm-api]. The error name shifted
     # accordingly.
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:bogus {:api      "carrier-pigeon"
@@ -98,10 +98,10 @@ Feature: Provider extension
     When the config is loaded
     Then the config has validation errors matching:
       | key                 | value                                                      |
-      | providers.bogus.api | must be (a registered contribution to :isaac\.agent/llm-api)?(one of)? |
+      | providers.bogus.api | must be one of |
 
   Scenario: A provider with an unknown :type target is rejected
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:dreamy {:type    :ghost-provider
@@ -110,10 +110,10 @@ Feature: Provider extension
     When the config is loaded
     Then the config has validation errors matching:
       | key                   | value                                                      |
-      | providers.dreamy.type | must be a registered contribution to :isaac.agent/provider-template |
+      | providers.dreamy.type | must be one of .* registered to :isaac.agent/provider-template |
 
   Scenario: User-supplied extra field is rejected when it violates the manifest :schema
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:modules   {:isaac.providers.kombucha {:local/root "modules/isaac.providers.kombucha"}}
@@ -127,7 +127,7 @@ Feature: Provider extension
       | providers.my-kombucha.fizz-level | can't coerce .* to int |
 
   Scenario: :type referencing a user-only provider is rejected
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:home-anthropic {:api      "messages"
@@ -140,10 +140,10 @@ Feature: Provider extension
     When the config is loaded
     Then the config has validation errors matching:
       | key                           | value                                                      |
-      | providers.work-anthropic.type | must be a registered contribution to :isaac.agent/provider-template |
+      | providers.work-anthropic.type | must be one of .* registered to :isaac.agent/provider-template |
 
   Scenario: Self-defined provider with auth api-key but no api key is rejected
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:providers {:my-thing {:api      "messages"

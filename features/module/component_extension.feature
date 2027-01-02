@@ -3,7 +3,7 @@ Feature: Foundation component berth
   owns the berth contract that validates those contributions.
 
   Scenario: A module contribution to the foundation component berth validates
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "/tmp/modules/isaac.fixture.component/deps.edn" exists with:
       """
       {:paths ["resources"]}
@@ -23,7 +23,7 @@ Feature: Foundation component berth
     Then the config has no validation errors
 
   Scenario: A module contribution to an unknown berth still fails
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "/tmp/modules/isaac.fixture.unknown/deps.edn" exists with:
       """
       {:paths ["resources"]}

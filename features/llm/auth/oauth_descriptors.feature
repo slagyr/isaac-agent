@@ -30,3 +30,26 @@ Feature: OAuth provider descriptors
     Then an outbound HTTP request to "https://auth.x.ai/oauth2/device/code" matches:
       | key        | value                                                                          |
       | body.scope | #"(?=.*\bgrok-cli:access\b)(?=.*\bapi:access\b)(?=.*\boffline_access\b).*"     |
+
+  Scenario: a provider with a name of its own logs in like the family it belongs to
+    Given the isaac EDN file "config/providers/harbor-codex.edn" exists with:
+      | path     | value                     |
+      | auth     | oauth-device              |
+      | api      | responses                 |
+      | base-url | https://api.openai.com/v1 |
+    When isaac is run with "auth login --provider harbor-codex"
+    Then the stdout contains "https://auth.openai.com/codex/device"
+    And the stdout contains "Tokens saved for harbor-codex"
+    And the exit code is 0
+
+  Scenario: a device-login provider that matches no built-in login is rejected when config loads
+    Given the isaac file "isaac.edn" exists with:
+      """
+      {:providers {:lighthouse {:auth     "oauth-device"
+                                :api      "responses"
+                                :base-url "https://lighthouse.example"}}}
+      """
+    When the config is loaded
+    Then the config has validation errors matching:
+      | key                        | value                                   |
+      | providers.lighthouse.oauth | is required with :auth .*oauth-device.* |

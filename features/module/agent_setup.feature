@@ -7,8 +7,8 @@ Feature: What setting up the agent gives a new installation
     Given the user home directory is "/tmp/user"
 
   Scenario: a new installation lets every crew speak mid-turn
-    Given an empty Isaac root at "/tmp/isaac"
-    And Isaac root "/tmp/isaac" contains config:
+    Given an empty Isaac root at "target/isaac"
+    And Isaac root "target/isaac" contains config:
       """
       {:tz "America/Chicago"}
       """
@@ -19,8 +19,8 @@ Feature: What setting up the agent gives a new installation
       | defaults.crew.tools.allow | [:comm/say] |
 
   Scenario: an installation's own choice of default tools is left alone
-    Given an empty Isaac root at "/tmp/isaac"
-    And Isaac root "/tmp/isaac" contains config:
+    Given an empty Isaac root at "target/isaac"
+    And Isaac root "target/isaac" contains config:
       """
       {:defaults {:crew {:tools {:allow [:fs/read]}}}}
       """

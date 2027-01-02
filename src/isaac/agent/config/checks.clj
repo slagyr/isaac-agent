@@ -11,6 +11,7 @@
     [isaac.foundation.config.validation :as validation]
     [isaac.agent.session.context-mode :as context-mode]
     [isaac.agent.session.session-observer :as session-observer]
+    [isaac.agent.llm.auth.device-code :as device-code]
     [isaac.agent.resource-pool :as pool]
     [isaac.agent.spelling :as spelling]
     [isaac.agent.system-sections :as system-sections]
@@ -67,6 +68,22 @@
                            (when-let [resolved (resolve-provider config provider-id)]
                              (validation/annotation-errors* nil ["providers" (->id provider-id)] provider-schema resolved resolved nil))))
                        raw-providers))
+     :warnings []}))
+
+(defn check-oauth-descriptors
+  "An OpenAI-style oauth-device provider has to say how to log in. Without it
+   the turns work only until the stored token is due for a refresh."
+  [{:keys [config raw-providers]}]
+  (let [resolve-provider (requiring-resolve 'isaac.agent.config.resolve/resolve-provider)]
+    {:errors (vec
+               (for [[provider-id raw] raw-providers
+                     :let [id       (->id provider-id)
+                           provider (or (resolve-provider config provider-id) raw)]
+                     :when (and (= "oauth-device" (:auth provider))
+                                (contains? #{"responses" "chat-completions"} (some-> (:api provider) ->id))
+                                (nil? (device-code/configured-descriptor id provider)))]
+                 {:key   (str "providers." id ".oauth")
+                  :value "is required with :auth \"oauth-device\": give an :oauth descriptor, or :type chatgpt or grok"}))
      :warnings []}))
 
 (defn check-manifest-refs

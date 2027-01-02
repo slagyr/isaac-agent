@@ -4,7 +4,8 @@
     [isaac.agent.llm.api.protocol :as api]
     [isaac.agent.llm.followup :as followup]
     [isaac.agent.llm.http :as llm-http]
-    [isaac.agent.llm.prompt.builder :as prompt]))
+    [isaac.agent.llm.prompt.builder :as prompt]
+    [isaac.foundation.logger :as log]))
 
 ;; region ----- Effort Translation -----
 
@@ -76,6 +77,29 @@
     (cond-> (select-keys request wire-fields)
       window (update :options #(merge {:num_ctx window} %)))))
 
+;; [url model] of models that refused to think. Ollama answers 400 when a model
+;; without the capability is asked to, and nothing else tells them apart.
+(defonce ^:private cannot-think* (atom #{}))
+
+(defn- thinking-refused? [response]
+  (and (:error response)
+       (str/includes? (str (:message response) " " (:body response)) "does not support thinking")))
+
+(defn- post-thinking-if-able
+  "Posts `body` with `post!`. A model that refuses to think is asked again
+   without it, and never asked to think after that (isaac-b8pc)."
+  [url {:keys [model think] :as body} post!]
+  (let [key     [url model]
+        unasked (dissoc body :think)]
+    (if (and think (contains? @cannot-think* key))
+      (post! unasked)
+      (let [response (post! body)]
+        (if (and think (thinking-refused? response))
+          (do (swap! cannot-think* conj key)
+              (log/info :ollama/thinking-unsupported :model model)
+              (post! unasked))
+          response)))))
+
 (defn chat
   "Send a chat request to Ollama. Returns the parsed response or error map."
   [request provider-name cfg]
@@ -83,7 +107,8 @@
         think (effort->think (:effort request) (:think-mode cfg))
         body  (cond-> (-> request (wire-body cfg) (assoc :stream false))
                 (some? think) (assoc :think think))]
-    (normalize-response (llm-http/post-json! url default-headers body (http-opts cfg)))))
+    (normalize-response
+      (post-thinking-if-able url body #(llm-http/post-json! url default-headers % (http-opts cfg))))))
 
 (defn- fold-chunk
   "Accumulate one NDJSON chunk into the response being built. Ollama spreads a
@@ -115,16 +140,16 @@
         body   (cond-> (-> request (wire-body cfg) (assoc :stream true))
                  (some? think) (assoc :think think))
         folded (atom {:message {:content ""}})
-        final  (llm-http/post-ndjson-stream!
-                 url default-headers body
-                 (fn [chunk]
-                   (swap! folded fold-chunk chunk)
-                   (when-let [text (get-in chunk [:message :content])]
-                     (on-chunk {:text-delta text}))
-                   (when-let [reasoning (or (:thinking chunk)
-                                            (get-in chunk [:message :thinking]))]
-                     (on-chunk {:reasoning-delta reasoning})))
-                 (http-opts cfg))]
+        on-part (fn [chunk]
+                  (swap! folded fold-chunk chunk)
+                  (when-let [text (get-in chunk [:message :content])]
+                    (on-chunk {:text-delta text}))
+                  (when-let [reasoning (or (:thinking chunk)
+                                           (get-in chunk [:message :thinking]))]
+                    (on-chunk {:reasoning-delta reasoning})))
+        final  (post-thinking-if-able
+                 url body
+                 #(llm-http/post-ndjson-stream! url default-headers % on-part (http-opts cfg)))]
     (normalize-response
       (cond
         (:error final) final

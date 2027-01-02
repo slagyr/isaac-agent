@@ -48,7 +48,7 @@ Feature: Crew-level default cwd for new sessions
       | cwd | /acme/haberdashery |
 
   Scenario: Crew :cwd must be an absolute path
-    Given an empty Isaac root at "/tmp/isaac"
+    Given an empty Isaac root at "target/isaac"
     And the isaac file "isaac.edn" exists with:
       """
       {:crew {:pinky {:cwd "cheese-helmets"}}}
