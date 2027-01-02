@@ -54,6 +54,15 @@
                     "ollama" {})
           (should= #{:model :messages :stream} (set (keys @captured-body))))))
 
+    (it "asks for the configured context window, and lets the request's own options win"
+      (let [bodies (atom [])]
+        (with-redefs [http/post (fn [_ opts]
+                                  (swap! bodies conj (json/parse-string (:body opts) true))
+                                  (mock-response {:message {:role "assistant" :content ""}}))]
+          (sut/chat {:model "test" :messages []} "ollama" {:context-window 32768})
+          (sut/chat {:model "test" :messages [] :options {:num_ctx 8192 :seed 7}} "ollama" {:context-window 32768})
+          (should= [{:num_ctx 32768} {:num_ctx 8192 :seed 7}] (map :options @bodies)))))
+
     (it "sets stream to false"
       (let [captured-body (atom nil)]
         (with-redefs [http/post (fn [_ opts] (reset! captured-body (json/parse-string (:body opts) true)) (mock-response {:message {:role "assistant" :content ""}}))]

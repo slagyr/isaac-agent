@@ -26,6 +26,12 @@ Feature: Ollama API surface
       | model | type | content |
       | qwen3 | text | ok      |
 
+  Scenario: the model's context window is sent, so Ollama makes room for the whole prompt
+    When the user sends "hi" on session "qwen-house"
+    Then the last outbound HTTP request matches:
+      | key                  | value |
+      | body.options.num_ctx | 32768 |
+
   Scenario: Bool mode — effort 0 sends think:false
     Given the isaac EDN file "config/crew/qwerty.edn" exists with:
       | path   | value           |

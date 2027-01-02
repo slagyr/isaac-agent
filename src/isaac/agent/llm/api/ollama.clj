@@ -64,22 +64,24 @@
    the wire; :session-key is session metadata leaving the machine (isaac-uxe1).
 
    :max-tokens is absent because it is not a top-level Ollama field: its
-   equivalent is options.num_predict, and wiring Isaac's budget into :options
-   belongs with isaac-lrqo (which covers options.num_ctx). It was being sent as
-   an unknown field and silently ignored, so dropping it changes nothing."
+   equivalent is options.num_predict."
   #{:model :messages :tools :stream :think :format :options :keep_alive})
 
 (defn- wire-body
-  "Project the request onto the fields Ollama actually accepts."
-  [request]
-  (select-keys request wire-fields))
+  "Project the request onto the fields Ollama actually accepts. The context
+   window goes along as options.num_ctx: left out, Ollama loads the model with
+   its own small default and silently drops what doesn't fit (isaac-lrqo)."
+  [request cfg]
+  (let [window (:context-window cfg)]
+    (cond-> (select-keys request wire-fields)
+      window (update :options #(merge {:num_ctx window} %)))))
 
 (defn chat
   "Send a chat request to Ollama. Returns the parsed response or error map."
   [request provider-name cfg]
   (let [url   (str (or (:base-url cfg) "http://localhost:11434") "/api/chat")
         think (effort->think (:effort request) (:think-mode cfg))
-        body  (cond-> (-> request wire-body (assoc :stream false))
+        body  (cond-> (-> request (wire-body cfg) (assoc :stream false))
                 (some? think) (assoc :think think))]
     (normalize-response (llm-http/post-json! url default-headers body (http-opts cfg)))))
 
@@ -110,7 +112,7 @@
   [request on-chunk provider-name cfg]
   (let [url    (str (or (:base-url cfg) "http://localhost:11434") "/api/chat")
         think  (effort->think (:effort request) (:think-mode cfg))
-        body   (cond-> (-> request wire-body (assoc :stream true))
+        body   (cond-> (-> request (wire-body cfg) (assoc :stream true))
                  (some? think) (assoc :think think))
         folded (atom {:message {:content ""}})
         final  (llm-http/post-ndjson-stream!
