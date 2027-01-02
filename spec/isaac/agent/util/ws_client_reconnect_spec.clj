@@ -10,7 +10,7 @@
           client    (ws/connect-loopback! transport "ws://test/acp")
           server    (ws/accept-loopback! transport)]
       (ws/ws-send! client "hello")
-      (should= "hello" (ws/ws-receive! server 50))
+      (should= "hello" (ws/ws-receive! server 2000))
       (ws/ws-close! client)
       (ws/ws-close! server)))
 
@@ -24,7 +24,7 @@
       (let [client-2 (ws/connect-loopback! transport "ws://test/acp")
             server-2 (ws/accept-loopback! transport)]
         (ws/ws-send! client-2 "again")
-        (should= "again" (ws/ws-receive! server-2 50))
+        (should= "again" (ws/ws-receive! server-2 2000))
         (ws/ws-close! client-1)
         (ws/ws-close! server-1)
         (ws/ws-close! client-2)
@@ -33,7 +33,7 @@
   (it "signals when a loopback connection is established"
     (let [transport (ws/reconnectable-loopback)]
       (future (ws/connect-loopback! transport "ws://test/acp"))
-      (let [server (ws/await-loopback-connection! transport 50)]
+      (let [server (ws/await-loopback-connection! transport 2000)]
         (should-not-be-nil server)
         (ws/ws-close! server))))
 

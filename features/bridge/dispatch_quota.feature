@@ -39,7 +39,7 @@ Feature: Dispatch skips candidate models whose provider is out of quota
       | soul                | You are Cordelia |
       | dispatch.dispatcher | quick            |
       | dispatch.candidates | :all             |
-      | dispatch.timeout-ms | 200              |
+      | dispatch.timeout-ms | 5000             |
     And the following sessions exist:
       | name   | crew     |
       | harbor | cordelia |

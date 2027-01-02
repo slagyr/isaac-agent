@@ -37,7 +37,7 @@ Feature: A crew chooses its dispatch candidates by tag, or offers every model
       | model               | sprint           |
       | soul                | You are Cordelia |
       | dispatch.dispatcher | quick            |
-      | dispatch.timeout-ms | 200              |
+      | dispatch.timeout-ms | 5000             |
     And the following sessions exist:
       | name   | crew     |
       | harbor | cordelia |

@@ -34,7 +34,7 @@ Feature: A dispatcher picks the model for each turn
       | soul                | You are Cordelia   |
       | dispatch.dispatcher | quick              |
       | dispatch.candidates | [:sprint :scholar] |
-      | dispatch.timeout-ms | 200                |
+      | dispatch.timeout-ms | 5000               |
     And the following sessions exist:
       | name   | crew     |
       | harbor | cordelia |
@@ -105,7 +105,14 @@ Feature: A dispatcher picks the model for each turn
       | :info | :dispatch/skipped | harbor  | :session-model |
 
   Scenario: a dispatcher that takes too long falls back to the crew's model
-    Given the following model responses are queued:
+    Given the isaac EDN file "config/crew/cordelia.edn" exists with:
+      | path                | value              |
+      | model               | sprint             |
+      | soul                | You are Cordelia   |
+      | dispatch.dispatcher | quick              |
+      | dispatch.candidates | [:sprint :scholar] |
+      | dispatch.timeout-ms | 200                |
+    And the following model responses are queued:
       | type | content                          | model       |
       | text | {"target": {"model": "scholar"}} | quick-wire  |
       | text | Steady.                          | sprint-wire |

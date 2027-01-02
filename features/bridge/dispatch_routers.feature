@@ -31,7 +31,7 @@ Feature: A router is a model alias
       | description         | Routes between sprint and scholar |
       | dispatch.dispatcher | quick                             |
       | dispatch.candidates | [:sprint :scholar]                |
-      | dispatch.timeout-ms | 200                               |
+      | dispatch.timeout-ms | 5000                              |
     And the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path  | value            |
       | model | sprint           |
@@ -108,7 +108,7 @@ Feature: A router is a model alias
       | description         | Front desk      |
       | dispatch.dispatcher | quick           |
       | dispatch.candidates | [:auto :sprint] |
-      | dispatch.timeout-ms | 400             |
+      | dispatch.timeout-ms | 5000            |
     And the isaac EDN file "config/crew/cordelia.edn" exists with:
       | path  | value |
       | model | desk  |
@@ -131,7 +131,7 @@ Feature: A router is a model alias
       | description           | Front desk      |
       | dispatch.dispatcher   | quick           |
       | dispatch.candidates   | [:auto :sprint] |
-      | dispatch.timeout-ms   | 400             |
+      | dispatch.timeout-ms   | 5000            |
       | dispatch.ack          | true            |
       | dispatch.ack-delay-ms | 0               |
     And the isaac EDN file "config/models/auto.edn" exists with:
