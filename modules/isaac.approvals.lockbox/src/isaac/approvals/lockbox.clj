@@ -1,9 +1,11 @@
 (ns isaac.approvals.lockbox
   (:require [isaac.agent.approval.source :as source]))
 
+(def ^:dynamic *requests* [{:id "req-7" :summary "login to staging.example (lease 15m)"}])
+
 (defn approval-source []
   (reify source/ApprovalSource
-    (pending [_] [{:id "req-7" :summary "login to staging.example (lease 15m)"}])
+    (pending [_] *requests*)
     (approve [_ id proof]
       (if (and (= "req-7" id) (= "stella-signed" proof)) :approved :refused))
     (deny [_ id]

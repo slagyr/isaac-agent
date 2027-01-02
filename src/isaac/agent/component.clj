@@ -1,6 +1,7 @@
 (ns isaac.agent.component
   "Foundation components owned by the agent module."
   (:require
+    [isaac.agent.approval.notifier :as approvals]
     [isaac.agent.bridge.resume :as resume]
     [isaac.agent.bridge.suspend :as suspend]
     [isaac.agent.comm.delivery.worker :as delivery]
@@ -63,3 +64,7 @@
 (defmethod component-factory/create :turn-queue
   [_ {:keys [opts]}]
   (worker-component turn/start! turn/stop! opts))
+
+(defmethod component-factory/create :approval-notifier
+  [_ {:keys [opts]}]
+  (worker-component approvals/start! approvals/stop! opts))

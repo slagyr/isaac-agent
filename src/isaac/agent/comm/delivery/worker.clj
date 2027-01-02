@@ -26,6 +26,9 @@
 (defn- backoff-ms [attempts]
   (get delays-ms attempts))
 
+(defn- approval? [record]
+  (= :approval (get-in record [:origin :kind])))
+
 (defn- audit-fields
   "Structured fields shared by the :comm.delivery/* audit events. The
    comm's :result carries the failure reason; without it the log says only
@@ -40,7 +43,7 @@
        (some? target)          (assoc :target target)
        (some? (:crew record))  (assoc :crew (:crew record))
        (some? (:session record)) (assoc :session (:session record))
-       (some? (:error result)) (assoc :error (:error result))))))
+       (and (not (approval? record)) (some? (:error result))) (assoc :error (:error result))))))
 
 (defn- dead-letter! [record attempts reason result]
   (queue/move-to-failed! (:id record) {:attempts attempts})
@@ -50,13 +53,18 @@
                     :reason   reason)))
 
 (defn send! [record]
-  (let [slot-cfg (get-in (loader/snapshot "delivery worker tick") [:comms (:comm record)])]
+  (let [slots (:comms (loader/snapshot "delivery worker tick"))
+        slot  (:comm record)
+        slot-cfg (or (get slots slot) (get slots (keyword slot)) (get slots (some-> slot name)))]
     (if-not (allow/allowed? slot-cfg record)
       (do
         (log/warn :comm/outbound-refused :comm (:comm record) :target (allow/record-target record))
         {:ok false :transient? false :error :comm/outbound-refused})
       (if-let [comm-inst (comm-registry/comm-for (:comm record))]
-        (comm/send! comm-inst record)
+        ;; A transport can log a rejected payload or response body. The queue
+        ;; keeps its own delivery audit without exposing approval words or links.
+        (binding [log/*quiet?* (or log/*quiet?* (approval? record))]
+          (comm/send! comm-inst record))
         {:ok false :transient? false}))))
 
 (defn- due? [record now]
@@ -107,7 +115,7 @@
         (do
           (log/info :comm.delivery/delivered
                     (assoc (audit-fields record) :attempts (:attempts record 0)))
-          (note-target! record result)
+          (when-not (approval? record) (note-target! record result))
           (queue/delete-pending! (:id record)))
 
         (:defer? result)

@@ -3,6 +3,7 @@
     [isaac.agent.comm.registry :as comm-registry]
     [isaac.agent.config.checks :as sut]
     [isaac.agent.spelling :as spelling]
+    [isaac.agent.spec-helper :as helper]
     [isaac.foundation.config.loader :as loader]
     [isaac.foundation.config.root :as root]
     [isaac.foundation.fs :as fs]
@@ -12,6 +13,7 @@
     [speclj.core :refer [describe context it should should= should-throw]]))
 
 (describe "config checks"
+  (helper/with-captured-logs)
   (it "suggests module and inherited names, excludes peers and stays quiet on exact names"
     (let [config {:module-index {:lamp {:manifest {:isaac.agent/system-sections {:lamp/beacon {}}}}}
                   :defaults {:crew {:system-prompt {:becon "x" :briefing "x"}}}
@@ -51,6 +53,23 @@
     (should= [{:key "defaults.frequencies.reach" :value "unknown frequency :reach"}]
              (:errors (sut/check-default-frequencies
                         {:config {:defaults {:frequencies {:crew "main" :reach :one}}}}))))
+
+  (it "requires an actual comm slot for approval notifications without pruning its send fields"
+    (let [mem   (fs/mem-fs)
+          opts  {:root "/ship" :fs mem}
+          path  "/ship/config/isaac.edn"
+          notify {:comm :courier :gmail/to "ada@example.test" :custom/options {:mode :plain}}
+          cfg    {:crew {:main {}} :defaults {:frequencies {:crew :main}} :approvals {:notify notify}}]
+      (fs/mkdirs mem (fs/parent path))
+      (fs/spit mem path (pr-str cfg))
+      (should= ["approvals.notify.comm"] (mapv :key (:errors (loader/load-config-result opts))))
+      (fs/spit mem path (pr-str (assoc cfg :comms {:courier {}})))
+      (let [{:keys [config errors warnings]} (loader/load-config-result opts)]
+        (should= [] errors)
+        (should= [] warnings)
+        (should= (dissoc notify :comm) (dissoc (get-in config [:approvals :notify]) :comm)))
+      (fs/spit mem path (pr-str (assoc-in cfg [:approvals :notify] {})))
+      (should= [] (:errors (loader/load-config-result opts)))))
 
   (it "preserves member paths when loading a worksite resource pool"
     (let [mem (fs/mem-fs)]

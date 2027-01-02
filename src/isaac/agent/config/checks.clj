@@ -141,6 +141,15 @@
                      :value (str "unknown frequency " key)}))
      :warnings []}))
 
+(defn check-approval-notify-comm [{:keys [config]}]
+  (let [comm (get-in config [:approvals :notify :comm])]
+    {:errors (if (and (some? comm)
+                      (not (and (or (keyword? comm) (string? comm))
+                                (some #(= (->id comm) (->id %)) (keys (:comms config))))))
+               [{:key "approvals.notify.comm" :value "references undefined comm slot"}]
+               [])
+     :warnings []}))
+
 (defn check-comm-types
   [{:keys [config module-index]}]
   (let [known (into (contributed-comm-types module-index)

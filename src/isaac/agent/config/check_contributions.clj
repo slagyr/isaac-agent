@@ -3,7 +3,8 @@
    resources/isaac-manifest.edn must stay aligned with this data.")
 
 (def server
-  {:comm-reserved-schema    {:fn 'isaac.agent.config.checks/check-comm-reserved-schema}
+  {:approval-notify-comm {:fn 'isaac.agent.config.checks/check-approval-notify-comm}
+   :comm-reserved-schema    {:fn 'isaac.agent.config.checks/check-comm-reserved-schema}
    :default-frequencies     {:fn 'isaac.agent.config.checks/check-default-frequencies}
    :comm-types              {:fn 'isaac.agent.config.checks/check-comm-types}
    :crew-broad-directories  {:fn 'isaac.agent.config.checks/check-crew-broad-directories}

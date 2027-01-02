@@ -136,7 +136,8 @@
  :isaac/component
  {:agent-lifecycle {:namespace isaac.agent.component}
   :comm-delivery   {:namespace isaac.agent.component}
-  :turn-queue      {:namespace isaac.agent.component}}
+  :turn-queue      {:namespace isaac.agent.component}
+  :approval-notifier {:namespace isaac.agent.component}}
 
  :isaac/cli
  {:quota {:usage "quota [--provider <id>]" :summary "Show subscription quota by provider"
@@ -932,6 +933,12 @@
     "Directory-name to prompt-type mapping for prepared prompts",
     :key-spec {:type :string},
     :value-spec {:type :string}}},
+  :approvals
+  {:schema {:type :map
+            :description "Pending human approval settings"
+            :schema {:notify {:type :map
+                              :description "Outbound delivery fields, including the comm slot in :comm"
+                              :value-spec {:type :ignore}}}}}
   :comms
   {:schema {:name        "comms table"
             :type        :map
@@ -957,7 +964,8 @@
   :reset {:factory isaac.agent.session.context-mode/reset-transcript}}
 
  :isaac.config/check
- {:default-frequencies {:fn isaac.agent.config.checks/check-default-frequencies}
+ {:approval-notify-comm {:fn isaac.agent.config.checks/check-approval-notify-comm}
+  :default-frequencies {:fn isaac.agent.config.checks/check-default-frequencies}
   :comm-reserved-schema
   {:fn isaac.agent.config.checks/check-comm-reserved-schema},
   :comm-types

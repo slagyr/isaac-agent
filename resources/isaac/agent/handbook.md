@@ -1098,7 +1098,9 @@ out when the section only describes an existing capability.
 A module can declare `:isaac.agent/approval-sources {<id> {:factory <symbol>}}`
 in `isaac-manifest.edn`. The zero-argument factory returns an
 `isaac.agent.approval.source/ApprovalSource`. Its `pending` operation lists
-requests as `{:id <string> :summary <string>}`. `approve` accepts a request id
+requests as `{:id <string> :summary <string>}`. A request may also supply
+`:message` and `:link` strings for the notification, and `:quiet true` to
+list it without notifying. `approve` accepts a request id
 and an opaque proof string and returns `:approved` or `:refused`. `deny`
 accepts only the request id and throws if it cannot complete the denial.
 
@@ -1109,3 +1111,27 @@ until EOF and preserves whitespace, including trailing newlines. Isaac does
 not verify proofs or decide grant policy, and its approval logs include neither
 proofs nor request summaries. A failed source does not prevent other sources
 from listing their requests.
+
+
+To send approval notifications, add `:approvals :notify` to
+`config/isaac.edn`. Name an existing comm slot in `:comm` and supply that
+comm's send fields alongside it. For example, for a Gmail slot named `:mail`:
+
+```clojure
+{:approvals {:notify {:comm :mail
+                     :gmail/to "ada@example.com"
+                     :gmail/subject "Isaac approval needed"}}}
+```
+
+Other comms use their own fields (for example, `:target`). Use a private
+recipient because the message can include an approval link. Isaac polls the
+sources roughly every five seconds when a comm is set. It queues the source's
+message (or summary if no message was supplied), followed by a space and the
+link when present. The delivery queue handles the comm's outbound allow list,
+retries, and dead letters. Each source/request ID is queued at most once per
+running Isaac; pending requests can be notified again after a restart. A quiet
+request can notify if it later stops being quiet. Sending the message does not
+approve the request, and Isaac does not copy it into a crew transcript.
+
+Omit `:notify` or `:comm` to disable polling and notifications. An unknown comm
+slot is a config error.

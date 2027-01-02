@@ -27,18 +27,27 @@
 
 (def ^:private request-schema
   {:id      {:type :string :validate some?}
-   :summary {:type :string :validate some?}})
+   :summary {:type :string :validate some?}
+   :message {:type :string}
+   :link    {:type :string}
+   :quiet   {:type :boolean}})
+
+(defn- read-requests [approval-source]
+  (mapv #(schema/validate! request-schema %) (source/pending approval-source)))
+
+(defn pending-from
+  "Realize and validate one source's requests. The caller owns failure handling."
+  [{:keys [factory]}]
+  (read-requests ((requiring-resolve factory))))
 
 (defn pending
   "List requests from every healthy source. Realize each list inside its own failure boundary."
   [sources]
   (into []
         (mapcat (fn [[source entry]]
-                  (let [requests (relay! entry nil
-                                         #(mapv (fn [request]
-                                                  (assoc (schema/validate! request-schema request) :source source))
-                                                (source/pending %)))]
-                    (when-not (= :source-failed requests) requests))))
+                  (let [requests (relay! entry nil read-requests)]
+                    (when-not (= :source-failed requests)
+                      (map #(assoc % :source source) requests)))))
         sources))
 
 (defn approve!

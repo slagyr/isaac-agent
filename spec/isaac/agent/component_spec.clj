@@ -2,6 +2,7 @@
   (:require
     [clojure.edn :as edn]
     [isaac.agent.component]
+    [isaac.agent.approval.notifier :as approvals]
     [isaac.agent.bridge.resume :as resume]
     [isaac.agent.bridge.suspend :as suspend]
     [isaac.agent.comm.delivery.worker :as delivery]
@@ -10,7 +11,7 @@
     [isaac.foundation.nexus :as nexus]
     [isaac.agent.session.store.spi :as store]
     [isaac.agent.turn.worker :as turn]
-    [speclj.core :refer :all]))
+    [speclj.core :refer [describe it should=]]))
 
 (describe "agent components"
 
@@ -36,7 +37,7 @@
 
   (it "contributes the lifecycle first and the workers after it"
     (let [components (:isaac/component (edn/read-string (slurp "resources/isaac-manifest.edn")))]
-      (should= [:agent-lifecycle :comm-delivery :turn-queue]
+      (should= [:agent-lifecycle :comm-delivery :turn-queue :approval-notifier]
                (vec (keys components)))
       (should= #{'isaac.agent.component}
                (set (map :namespace (vals components))))))
@@ -46,14 +47,17 @@
       (with-redefs [nexus/get       (constantly ::scheduler)
                     delivery/start! #(do (swap! calls conj [:delivery-start %]) ::delivery)
                     delivery/stop!  #(swap! calls conj [:delivery-stop %])
+                    approvals/start! #(do (swap! calls conj [:approval-start %]) ::approval)
+                    approvals/stop!  #(swap! calls conj [:approval-stop %])
                     turn/start!     #(do (swap! calls conj [:turn-start %]) ::turn)
                     turn/stop!      #(swap! calls conj [:turn-stop %])]
-        (doseq [id [:comm-delivery :turn-queue]]
+        (doseq [id [:comm-delivery :turn-queue :approval-notifier]]
           (let [instance (component-factory/create id {})]
             (component/start instance)
             (component/stop instance))))
       (should= [[:delivery-start {}] [:delivery-stop ::delivery]
-                [:turn-start {}] [:turn-stop ::turn]]
+                [:turn-start {}] [:turn-stop ::turn]
+                [:approval-start {}] [:approval-stop ::approval]]
                @calls)))
 
   )

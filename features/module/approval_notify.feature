@@ -21,7 +21,6 @@ Feature: Approval messages — a person hears about a request without looking
       | approvals.notify.comm   | stub                                                                       |
       | approvals.notify.target | ada@example.com                                                            |
 
-  @wip
   Scenario: a new request is sent once, in the source's words, with its link
     Given the lockbox has these requests:
       | id    | message                             | link                          |
@@ -34,7 +33,6 @@ Feature: Approval messages — a person hears about a request without looking
     When the approval notifier ticks
     Then there are no pending comm deliveries
 
-  @wip
   Scenario: a quiet request is not sent
     Given the lockbox has these requests:
       | id    | message                             | link                          | quiet |
@@ -42,7 +40,6 @@ Feature: Approval messages — a person hears about a request without looking
     When the approval notifier ticks
     Then there are no pending comm deliveries
 
-  @wip
   Scenario: without a comm in the settings nothing is sent
     Given config:
       | key              | value |
